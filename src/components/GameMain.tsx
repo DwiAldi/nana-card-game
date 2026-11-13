@@ -107,7 +107,13 @@ export default function GameMain({
         onAction={act}
       />
 
-      <Box position="fixed" bottom="2" left="2" zIndex="7" w="min(320px, 100%)">
+      <Box
+        position={{ base: "static", lg: "fixed" }}
+        bottom="2"
+        left="2"
+        zIndex="7"
+        w={{ base: "100%", lg: "min(320px, 100%)" }}
+      >
         <ChatArea
           messages={serverState.messages}
           act={act}

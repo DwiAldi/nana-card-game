@@ -87,7 +87,7 @@ const GameRoomPage = () => {
         as="nav"
         aria-label="Game controls"
         position="fixed"
-        top="16px"
+        top={{ base: "3.6rem", lg: "16px" }}
         left="16px"
         display="flex"
         // On a phone the buttons sit in a single row so the stack stays

@@ -17,5 +17,12 @@ describe("utility control labels", () => {
     const roomPage = source("src/app/[id]/page.tsx");
     expect(roomPage).toContain('as="nav"');
     expect(roomPage).toContain('aria-label="Game controls"');
+    expect(roomPage).toContain('top={{ base: "3.6rem", lg: "16px" }}');
+  });
+
+  test("keeps chat in normal flow below the desktop table breakpoint", () => {
+    expect(source("src/components/GameMain.tsx")).toContain(
+      'position={{ base: "static", lg: "fixed" }}',
+    );
   });
 });
