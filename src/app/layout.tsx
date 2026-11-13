@@ -27,6 +27,9 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   initialScale: 1,
   width: "device-width",
+  // Matches the night felt so the browser chrome blends into the table
+  // instead of flashing a white bar above a dark canvas.
+  themeColor: "#102f27",
 };
 
 export default function RootLayout({

@@ -16,13 +16,28 @@ const HandArea = ({
   const { toastInfo } = useGameToast();
 
   return (
-    <HStack h="136px" w="-webkit-fill-available" padding="8px">
+    <HStack
+      h={{ base: "auto", lg: "136px" }}
+      w="-webkit-fill-available"
+      minW="0"
+      padding="8px"
+      gap="4px"
+      align="center"
+      justify="flex-start"
+    >
       {cards?.map((card) => (
         <Box
           key={card.id}
-          height="100%"
-          width="100%"
+          height={{ base: "auto", lg: "100%" }}
+          // From the lg breakpoint up the card fills the row exactly as it
+          // did before, so the desktop table is unchanged. Below it the card
+          // gets a fixed base width and shrinks to fit the viewport.
+          width={{ base: "48px", lg: "100%" }}
           maxWidth="90px"
+          // On a phone the card keeps its 3:4 proportion as it shrinks, so a
+          // full hand stays inside the viewport instead of overflowing. The
+          // desktop card keeps its original fixed height instead.
+          aspectRatio={{ base: "3 / 4", lg: "auto" }}
           position="relative"
         >
           <NanaCard
@@ -34,12 +49,12 @@ const HandArea = ({
             cardId={card.id}
             number={card.number}
             isRevealed={isMe || card.isRevealed}
-            w="90px"
-            h="120px"
+            w="100%"
+            h="100%"
           />
         </Box>
       ))}
-      <Box height="100%" width="50%" />
+      <Box height="100%" width={{ base: "0", lg: "50%" }} />
     </HStack>
   );
 };

@@ -4,7 +4,7 @@ import React, { useEffect, useEffectEvent } from "react";
 import {
   Box,
   Button,
-  Center,
+  Flex,
   HStack,
   Tag,
   Text,
@@ -81,14 +81,30 @@ export default function GameMain({
 
   // render
   return (
-    <Center
-      w="100vw"
-      h="100vh"
+    <Flex
+      // 100% instead of 100vw: the viewport width includes the vertical
+      // scrollbar, which would make the table wider than the space it has.
+      w="100%"
+      minH="100vh"
+      h={{ base: "auto", lg: "100vh" }}
       bgColor={gameBgColor}
       position="relative"
-      justifyContent="space-evenly"
+      // Below the lg breakpoint the three player columns stack into one
+      // scrolling column, so a phone lays out at its own width instead of
+      // being squeezed into a three-column desktop grid.
+      direction={{ base: "column", lg: "row" }}
+      align="center"
+      justify="space-evenly"
+      gap={{ base: "16px", lg: "0" }}
+      // On a phone the table starts below the fixed control buttons in the
+      // top left corner, so no seat control sits underneath them.
+      pt={{ base: "64px", lg: 0 }}
     >
-      <VStack position="fixed" top="16px" right="16px">
+      <VStack
+        position="fixed"
+        top="16px"
+        right="16px"
+      >
         <HStack>
           <Text color="white">Game ID:</Text>
           <Tag.Root
@@ -113,7 +129,13 @@ export default function GameMain({
         </Button>}
       </VStack>
 
-      <VStack h="100vh" flex={3} gap="16px" justifyContent="center">
+      <VStack
+        w={{ base: "100%", lg: "auto" }}
+        flex={{ base: "0 0 auto", lg: 3 }}
+        h={{ base: "auto", lg: "100vh" }}
+        gap="16px"
+        justifyContent="center"
+      >
         <PlayerArea
           player={serverState.players[displayPlayerIndices[2]]}
           act={act}
@@ -126,7 +148,12 @@ export default function GameMain({
         ></PlayerArea>
       </VStack>
 
-      <VStack flex={4} h="100vh" justifyContent="center">
+      <VStack
+        w={{ base: "100%", lg: "auto" }}
+        flex={{ base: "0 0 auto", lg: 4 }}
+        h={{ base: "auto", lg: "100vh" }}
+        justifyContent="center"
+      >
         <PlayerArea
           player={serverState.players[displayPlayerIndices[3]]}
           act={act}
@@ -156,7 +183,13 @@ export default function GameMain({
         ></PlayerArea>
       </VStack>
 
-      <VStack flex={3} h="100vh" gap="16px" justifyContent="center">
+      <VStack
+        w={{ base: "100%", lg: "auto" }}
+        flex={{ base: "0 0 auto", lg: 3 }}
+        h={{ base: "auto", lg: "100vh" }}
+        gap="16px"
+        justifyContent="center"
+      >
         <PlayerArea
           player={serverState.players[displayPlayerIndices[4]]}
           act={act}
@@ -169,7 +202,14 @@ export default function GameMain({
         ></PlayerArea>
       </VStack>
 
-      <Box position="fixed" bottom="2" left="2">
+      <Box
+        // On a phone the chat joins the scrolling column instead of floating
+        // over the table, so it can never cover a seat control.
+        position={{ base: "static", lg: "fixed" }}
+        bottom="2"
+        left="2"
+        w={{ base: "100%", lg: "auto" }}
+      >
         {/*<Text color="white">*/}
         {/*  Server state: {serverState.gameStage} - {serverState.gameSubStage} -{" "}*/}
         {/*  {serverState.timestamp}*/}
@@ -182,10 +222,14 @@ export default function GameMain({
         height={height}
         recycle={false}
         run={serverState?.gameStage === "stage:game-over"}
+        // The canvas is sized from the window, which includes the vertical
+        // scrollbar. Capping it at the table width keeps it from pushing the
+        // layout wider than the space it has.
+        style={{ maxWidth: "100%" }}
         // onConfettiComplete={() => setRoundStage("")}
       />
 
       <BigToast message={bigToastMessage}></BigToast>
-    </Center>
+    </Flex>
   );
 }

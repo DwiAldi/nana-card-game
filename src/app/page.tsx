@@ -93,7 +93,7 @@ const GamePage = () => {
 
   return (
     <Center w="100vw" h="100vh" bgColor="gray.700">
-      <VStack gap="12px">
+      <VStack gap="12px" maxW="100%">
         <VStack>
           <Text
             bgGradient="to-r"
@@ -135,6 +135,7 @@ const GamePage = () => {
           <>
             <Card.Root
               w="sm"
+              maxW="100%"
               bg="green.50"
               borderColor="green.200"
               borderWidth="1px"
@@ -164,7 +165,7 @@ const GamePage = () => {
                 </Button>
               </Card.Footer>
             </Card.Root>
-            <Card.Root w="sm">
+            <Card.Root w="sm" maxW="100%">
               <Card.Body>
                 <VStack gap="24px" alignItems="start">
                   <Heading size="md">{t("CREATE_GAME")}</Heading>
@@ -195,7 +196,7 @@ const GamePage = () => {
             </Card.Root>
           </>
         )}
-        <Card.Root w="sm">
+        <Card.Root w="sm" maxW="100%">
           <Card.Body>
             <VStack gap="24px" alignItems="start">
               <Heading size="md">{t("JOIN_GAME")}</Heading>

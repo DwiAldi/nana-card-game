@@ -52,7 +52,10 @@ const ChatArea = ({
   return (
     <motion.div initial={{ y: 24 }} ref={animateRef}>
       <Box
-        w="320px"
+        // The panel is fluid on a phone and keeps its 320px width from the
+        // lg breakpoint up, so it never reaches past the viewport.
+        w={{ base: "calc(100% - 16px)", lg: "320px" }}
+        maxWidth="320px"
         padding="4px"
         border="1px solid white"
         borderRadius="8px"

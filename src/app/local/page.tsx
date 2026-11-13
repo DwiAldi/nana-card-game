@@ -56,7 +56,7 @@ function ConfigScreen() {
 
   return (
     <Center w="100vw" h="100vh" bgColor="gray.700">
-      <VStack gap="16px">
+      <VStack gap="16px" maxW="100%">
         <VStack>
           <Text
             bgGradient="to-r"
@@ -74,7 +74,7 @@ function ConfigScreen() {
           </Text>
         </VStack>
 
-        <Card.Root w="sm" bg="gray.800" color="white">
+        <Card.Root w="sm" maxW="100%" bg="gray.800" color="white">
           <Card.Body>
             <VStack gap="24px" alignItems="start">
               <Heading size="md">{t("GAME_SETTINGS")}</Heading>

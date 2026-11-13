@@ -74,8 +74,16 @@ const PlayerArea = ({
       <Center
         css={{
           width: "-webkit-fill-available",
-          height: "78px",
+          // The seat header holds a 200px identity block and a 220px
+          // collection strip. It wraps onto two rows whenever the seat is
+          // narrower than the two blocks together, so the row never pushes
+          // the seat wider than its column.
+          height: { base: "auto", lg: "78px" },
           paddingX: "12px",
+          flexWrap: "wrap",
+          gap: "8px",
+          justifyContent: "flex-start",
+          maxWidth: "100%",
         }}
       >
         <PlayerInfo seatNumber={player.seat} player={player}></PlayerInfo>
@@ -83,13 +91,13 @@ const PlayerArea = ({
       </Center>
 
       {player.hand && player.hand.length > 0 && (
-        <HStack w="-webkit-fill-available">
+        <HStack w="-webkit-fill-available" gap="4px" maxWidth="100%">
           <Button
             colorPalette="gray"
             size="sm"
             whiteSpace="normal"
-            width="32px"
-            height="90px"
+            width={{ base: "28px", lg: "32px" }}
+            height={{ base: "72px", lg: "90px" }}
             writingMode="vertical-rl"
             onClick={() =>
               act("reveal-player", {
@@ -106,8 +114,8 @@ const PlayerArea = ({
             colorPalette="gray"
             size="sm"
             whiteSpace="normal"
-            width="32px"
-            height="90px"
+            width={{ base: "28px", lg: "32px" }}
+            height={{ base: "72px", lg: "90px" }}
             writingMode="vertical-rl"
             onClick={() =>
               act("reveal-player", {

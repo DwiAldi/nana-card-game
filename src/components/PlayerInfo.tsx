@@ -12,12 +12,17 @@ const PlayerInfo = ({
   player: Player | PublicPlayer | undefined;
 }) => {
   return (
-    <HStack width="200px" gap="4">
+    <HStack
+      width={{ base: "auto", lg: "200px" }}
+      maxWidth="200px"
+      gap="4"
+      minW="0"
+    >
       <Avatar.Root bg={player?.isPlaying ? "green.500" : "gray.500"}>
         <Avatar.Fallback name={player?.name ?? `Player ${seatNumber}`} />
         {player?.isWinner && <Avatar.Image src="/img/player/winner.png" />}
       </Avatar.Root>
-      <Box>
+      <Box minW="0">
         <Heading color="white" size="sm">
           Player {seatNumber} {player?.isPlaying && " - Playing"}{" "}
           {player?.isWinner && " - Winner"}

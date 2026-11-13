@@ -88,7 +88,9 @@ const GameRoomPage = () => {
         top="16px"
         left="16px"
         display="flex"
-        flexDirection="column"
+        // On a phone the buttons sit in a single row so the stack stays
+        // short and never covers the seat controls underneath it.
+        flexDirection={{ base: "row", lg: "column" }}
         gap="8px"
       >
         <FullScreenButton />
