@@ -5,6 +5,8 @@ import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, test, vi } from "vitest";
+import { ChallengeRibbon } from "./ChallengeRibbon";
+import { TurnHud } from "./TurnHud";
 
 const renderCard = (card: ReactNode) =>
   render(<ChakraProvider value={defaultSystem}>{card}</ChakraProvider>);
@@ -69,5 +71,72 @@ describe("NanaCard", () => {
 
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByRole("img", { name: "Hidden opponent card" })).toBeDefined();
+  });
+});
+
+describe("TurnHud", () => {
+  test("announces the viewer's active reveal step", () => {
+    render(
+      <TurnHud
+        activePlayerName="Aldi"
+        isViewerTurn
+        revealStep={2}
+        status="playing"
+      />,
+    );
+
+    expect(screen.getByRole("status").textContent).toContain("Your turn");
+    expect(screen.getByRole("status").textContent).toContain("Reveal 2 of 3");
+  });
+
+  test("names an opponent turn without presenting an action", () => {
+    render(
+      <TurnHud
+        activePlayerName="Maya"
+        isViewerTurn={false}
+        revealStep={1}
+        status="playing"
+      />,
+    );
+
+    expect(screen.getByRole("status").textContent).toContain("Maya's turn");
+  });
+
+  test("keeps the status message stable when semantic state is unchanged", () => {
+    const { rerender } = render(
+      <TurnHud
+        activePlayerName="Maya"
+        isViewerTurn={false}
+        revealStep={1}
+        status="playing"
+      />,
+    );
+    const initialMessage = screen.getByRole("status").textContent;
+
+    rerender(
+      <TurnHud
+        activePlayerName="Maya"
+        isViewerTurn={false}
+        revealStep={1}
+        status="playing"
+      />,
+    );
+
+    expect(screen.getByRole("status").textContent).toBe(initialMessage);
+  });
+});
+
+describe("ChallengeRibbon", () => {
+  test("renders three challenge slots and settling feedback", () => {
+    render(
+      <ChallengeRibbon
+        cards={[{ id: "a", number: 7 }]}
+        status="settling"
+      />,
+    );
+
+    expect(screen.getByText("Checking the challenge…")).toBeDefined();
+    expect(screen.getAllByTestId("challenge-slot")).toHaveLength(3);
+    expect(screen.getByText("7")).toBeDefined();
   });
 });
