@@ -237,3 +237,117 @@ advisories above, the temporary ESLint 9 peer-compatible pin, and the required
 Webpack build workaround for Chakra UI's documented Next.js Turbopack Emotion
 hydration defect. The upstream artwork attribution and non-commercial caveat
 remain in the README and deployment guide.
+
+### Tabletop clarity foundation
+
+The multiplayer table was rebuilt around a viewer-relative seat layout, a Turn
+HUD, a three-slot Challenge Ribbon, and a contextual Action Dock. Verification
+was performed on `feature/tabletop-clarity` against the production runtime
+image, a disposable Redis instance, and real Chromium sessions.
+
+#### Automated gate
+
+All commands ran on the repository-pinned Node `v26.13.1` runtime:
+
+- `npm run test:run`: 22 test files passed, 4 Redis integration files skipped;
+  320 tests passed, 46 skipped of 366. The skips require `TEST_REDIS_URL` and
+  are the existing Redis integration suite.
+- `npm run typecheck`: route type generation and TypeScript passed.
+- `npm run lint`: passed with zero warnings.
+- `npm run build`: Webpack standalone production build passed; only the known
+  cache-serialization performance warnings were emitted.
+
+The production path uses the `runtime` target from the `Dockerfile`
+(`node:26.13.1-bookworm-slim`, UID/GID 1001) rather than `next start`, which
+warns that it is unsupported with `output: "standalone"`. The image ran on
+container port 3000 with a disposable Redis 8.10.3 instance on a private
+network; `/api/health` returned HTTP 200 and exactly `{"status":"ok"}`.
+
+#### Two-player gameplay
+
+Two isolated Chromium contexts hosted and joined the same room (`Aldi` and
+`Maya`):
+
+- Both clients exposed exactly one Turn HUD status region. Host showed
+  `Your turn · Reveal 1 of 3`; guest showed `Aldi's turn · Reveal 1 of 3`; both
+  rendered two seats.
+- Revealing Maya's lowest card filled the first Challenge Ribbon slot on both
+  clients (`1`), advanced both HUDs to `Reveal 2 of 3`, and cleared the host's
+  selected target.
+- Revealing Maya's highest card filled the second slot on both clients (`10`).
+  Because the values differed, both clients entered `Checking the challenge…`.
+- Settlement completed in 3.2 seconds (the two-second server window plus poll
+  cadence), advanced the turn to Maya (`Maya's turn` on host, `Your turn` on
+  guest), cleared all three ribbon slots, and cleared any remaining target.
+  Both seats still reported `0 sets · 10 cards`.
+- Chat delivered from host to guest; the invite action copied
+  `http://localhost:3001?join=<room>`; the rules dialog opened and closed with
+  Escape; the Sound control persisted `false → true`; Fullscreen entered with
+  `document.fullscreenElement === BODY`.
+- A controlled winning state (two completed sets plus three sevens, injected
+  only into the disposable Redis record) produced `Game over` on both clients,
+  the game-over toast, one attempted audio start, an animating confetti canvas,
+  and a cleared Action Dock. No production code was changed for this scenario.
+- With `prefers-reduced-motion: reduce` applied before a fresh load of the
+  finished room, the confetti canvas stayed transparent and static across two
+  hashes 600 ms apart, the ribbon transform resolved to `none`, and
+  `matchMedia` reported reduced motion.
+
+#### Responsive, keyboard, and zoom matrix
+
+The matrix covered 2, 4, and 6 players at `390 × 844`, `768 × 1024`,
+`1024 × 768`, and `1440 × 900` (12 viewport rows):
+
+- Every player seat was present and non-zero-sized; names and collection counts
+  remained visible.
+- No row had horizontal page overflow (`scrollWidth <= clientWidth`); the
+  opponent row scrolls internally on compact widths.
+- Turn HUD, Challenge Ribbon, Action Dock, public area, chat, and viewer seat
+  reported no pairwise overlap.
+- The Action Dock remained visible in every row, and the HUD text stayed
+  identical across a 1.3-second poll.
+- The viewport contract is `width=device-width, initial-scale=1`; browser zoom
+  is not disabled.
+- Computed fonts were Bricolage Grotesque for headings and DM Sans for body
+  text, confirming both self-hosted fonts loaded.
+- At 200% browser zoom on `390 × 844`, the Action Dock was fully inside the
+  visual viewport for 2, 4, and 6 players, with no page-level horizontal scroll.
+- Reduced motion reported `matches: true`, ribbon transform `none`, and
+  opponent scroll behavior `auto` for all three player counts.
+
+At `390 × 844`, keyboard-only play reached the opponent seat and both Action
+Dock buttons with a visible 3px focus outline. `elementFromPoint` at each
+control's centre returned that control, so chat and the sticky dock did not
+cover focus. Enter selected Maya, opened the dock, and revealed her lowest card:
+slot `5`, HUD `Your turn · Reveal 2 of 3`, target cleared, and no horizontal
+page scroll.
+
+Screenshots were captured at
+`/tmp/opencode/nana-matrix-{2,4,6}p-{390,1440}.png`,
+`/tmp/opencode/nana-final-{first-reveal,second-reveal,settling,game-over}.png`,
+and `/tmp/opencode/nana-final-keyboard.png`.
+
+#### Verification defects fixed
+
+- A confirmed reveal did not advance `state.timestamp` until the turn settled,
+  so the table ignored the first one or two revealed cards. Presentation
+  reconciliation now also keys off the revealed-card identity signature, with a
+  regression test for an unchanged timestamp.
+- The fixed chat panel overlapped the viewer dock at 390px and the south seat at
+  768px. Chat now participates in normal flow below `lg` and floats only on
+  desktop.
+- The fixed utility navigation covered the Turn HUD at 390px. It now starts
+  below the HUD on compact widths and keeps its desktop corner position.
+
+#### Deferred
+
+- Reconnect still reconstructs challenge order from the stable player-seat and
+  public-area projection; the Event Rail phase will make reveal order
+  reconnect-safe.
+- The result room, scoreboard, rematch voting, social rail, and tutorial mode
+  remain later plans. This phase intentionally ends with the existing
+  `Game over` toast.
+- Fullscreen succeeded in headless Chromium through a trusted click. A real
+  mobile browser may still gate fullscreen on its own gesture policy.
+- The controlled game-over state is verification scaffolding, not a product
+  surface.
