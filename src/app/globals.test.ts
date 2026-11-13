@@ -13,7 +13,7 @@
  * - the on-card foreground clears AA on the card ivory;
  * - the status colours stay separable from the turn and player accents.
  *
- * A change to src/app/globals.css that breaks one of these fails the build.
+ * A change to src/app/globals.css that breaks one of these fails verification.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

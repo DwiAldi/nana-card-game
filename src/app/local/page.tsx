@@ -244,7 +244,14 @@ function GameScreen() {
     if (others.length === 2) {
       // 3 player game - two opponents
       return (
-        <HStack w="100%" justify="space-around">
+        <HStack
+          w="100%"
+          justify="space-around"
+          // On a phone the opponents stack in one column instead of
+          // sharing the width of the screen.
+          direction={{ base: "column", lg: "row" }}
+          gap="8px"
+        >
           <LocalPlayerArea
             player={others[0]}
             onRevealCard={handleRevealPlayerCard}
@@ -262,7 +269,12 @@ function GameScreen() {
     if (others.length <= 3) {
       // 4 player game
       return (
-        <HStack w="100%" justify="space-around">
+        <HStack
+          w="100%"
+          justify="space-around"
+          direction={{ base: "column", lg: "row" }}
+          gap="8px"
+        >
           {others.map((player) => (
             <LocalPlayerArea
               key={player.id}
@@ -281,7 +293,12 @@ function GameScreen() {
 
     return (
       <VStack w="100%" gap="8px">
-        <HStack w="100%" justify="space-around">
+        <HStack
+          w="100%"
+          justify="space-around"
+          direction={{ base: "column", lg: "row" }}
+          gap="8px"
+        >
           {topRow.map((player) => (
             <LocalPlayerArea
               key={player.id}
@@ -292,7 +309,12 @@ function GameScreen() {
             />
           ))}
         </HStack>
-        <HStack w="100%" justify="space-around">
+        <HStack
+          w="100%"
+          justify="space-around"
+          direction={{ base: "column", lg: "row" }}
+          gap="8px"
+        >
           {bottomRow.map((player) => (
             <LocalPlayerArea
               key={player.id}
@@ -309,14 +331,32 @@ function GameScreen() {
 
   return (
     <Center
-      w="100vw"
-      h="100vh"
+      // 100% instead of 100vw: the viewport width includes the vertical
+      // scrollbar, which would make the table wider than the space it has.
+      w="100%"
+      minH="100vh"
+      h={{ base: "auto", lg: "100vh" }}
       bgColor={gameBgColor}
       position="relative"
-      overflow="hidden"
+      flexDirection={{ base: "column", lg: "row" }}
+      // On a phone the table grows with its content and the page scrolls
+      // vertically, so no seat control is cut off.
+      overflow={{ base: "visible", lg: "hidden" }}
     >
       {/* Top right controls */}
-      <VStack position="fixed" top="16px" right="16px" zIndex={10}>
+      <VStack
+        // On a phone the controls join the flow instead of floating over
+        // the table, so they can never cover a seat control.
+        position={{ base: "static", lg: "fixed" }}
+        top="16px"
+        right="16px"
+        zIndex={10}
+        direction={{ base: "row", lg: "column" }}
+        align={{ base: "center", lg: "flex-end" }}
+        flexWrap="wrap"
+        gap="8px"
+        px="8px"
+      >
         <HStack>
           <Text color="white" fontSize="sm">
             {turnPhase === "flip-1" && t("FLIP_CARD_1")}
@@ -347,21 +387,21 @@ function GameScreen() {
       <VStack
         w="100%"
         maxW="1200px"
-        h="100vh"
+        h={{ base: "auto", lg: "100vh" }}
         p="16px"
         gap="16px"
-        justify="space-between"
+        justify={{ base: "flex-start", lg: "space-between" }}
       >
         {/* Other players area */}
-        <Box w="100%" minH="200px">
+        <Box w="100%" minH={{ base: "auto", lg: "200px" }}>
           {renderOtherPlayers()}
         </Box>
 
         {/* Public area */}
         <VStack
           w="100%"
-          flex={1}
-          p="16px"
+          flex={{ base: "0 0 auto", lg: 1 }}
+          p={{ base: "8px", lg: "16px" }}
           bgColor="blackAlpha.300"
           borderRadius="16px"
           justify="center"
@@ -396,6 +436,10 @@ function GameScreen() {
         height={height}
         recycle={false}
         run={gameStage === "game-over"}
+        // The canvas is sized from the window, which includes the vertical
+        // scrollbar. Capping it at the table width keeps it from pushing the
+        // layout wider than the space it has.
+        style={{ maxWidth: "100%" }}
       />
 
       {/* Big toast message */}
