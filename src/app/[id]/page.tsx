@@ -84,6 +84,8 @@ const GameRoomPage = () => {
         <GameMain serverState={serverState} act={act} actionPending={actionPending} />
       )}
       <Box
+        as="nav"
+        aria-label="Game controls"
         position="fixed"
         top="16px"
         left="16px"
@@ -92,6 +94,7 @@ const GameRoomPage = () => {
         // short and never covers the seat controls underneath it.
         flexDirection={{ base: "row", lg: "column" }}
         gap="8px"
+        zIndex="8"
       >
         <FullScreenButton />
         <VolumeButton />

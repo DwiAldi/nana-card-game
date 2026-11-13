@@ -109,7 +109,7 @@ const GamePage = () => {
               variant="outline"
               color="white"
               colorPalette="gray"
-              aria-label="Mute"
+              aria-label="Open NANA source code on GitHub"
               size="sm"
               fontSize="20px"
               onClick={() =>

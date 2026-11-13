@@ -21,7 +21,7 @@ const GameRuleButton = () => {
         variant="outline"
         color="white"
         colorPalette="gray"
-        aria-label="Mute"
+        aria-label="Open game rules"
         size="sm"
         fontSize="20px"
         onClick={() => onOpen()}

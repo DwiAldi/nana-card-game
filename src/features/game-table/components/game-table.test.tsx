@@ -360,6 +360,24 @@ describe("GameTable", () => {
     ).toBeNull();
   });
 
+  test("keeps the single status message stable across timestamp-only polls", () => {
+    const { rerender } = renderGame(gameState());
+    const initialMessage = screen.getByRole("status").textContent;
+
+    rerender(
+      <ChakraProvider value={defaultSystem}>
+        <GameTable
+          state={gameState({ timestamp: 2 })}
+          actionPending={false}
+          onAction={() => undefined}
+        />
+      </ChakraProvider>,
+    );
+
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("status").textContent).toBe(initialMessage);
+  });
+
   test("keeps observed challenge order and clears it after settlement", async () => {
     const initial = gameState();
     const { rerender } = renderGame(initial);
