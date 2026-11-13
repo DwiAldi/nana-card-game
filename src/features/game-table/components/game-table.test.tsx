@@ -1,15 +1,16 @@
 // @vitest-environment happy-dom
 
 import NanaCard from "@/components/NanaCard";
-import type { PublicPlayer } from "@/types";
+import type { MultiplayerAction, PublicGameState, PublicPlayer } from "@/types";
 import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, test, vi } from "vitest";
 import { ChallengeRibbon } from "./ChallengeRibbon";
 import { TurnHud } from "./TurnHud";
 import { ActionDock, type TableTarget } from "./ActionDock";
 import { PlayerSeat } from "./PlayerSeat";
+import { GameTable } from "./GameTable";
 
 const renderCard = (card: ReactNode) =>
   render(<ChakraProvider value={defaultSystem}>{card}</ChakraProvider>);
@@ -244,5 +245,189 @@ describe("PlayerSeat", () => {
       (screen.getByRole("button", { name: "Select Aldi" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
+  });
+});
+
+describe("GameTable", () => {
+  const player = (
+    id: string,
+    seat: number,
+    overrides: Partial<PublicPlayer> = {},
+  ): PublicPlayer => ({
+    id,
+    name: id === "me" ? "Aldi" : id[0].toUpperCase() + id.slice(1),
+    seat,
+    isHost: id === "me",
+    isWinner: false,
+    isPlaying: id === "me",
+    hand: [
+      id === "me"
+        ? { id: `${id}-1`, isRevealed: false, number: 4 }
+        : { id: `${id}-1`, isRevealed: false },
+    ],
+    collection: [],
+    ...overrides,
+  });
+
+  const gameState = (
+    overrides: Partial<PublicGameState> = {},
+  ): PublicGameState => ({
+    gameId: "N7K2",
+    gameStage: "stage:in-game",
+    gameSubStage: "sub:playing",
+    timestamp: 1,
+    viewerId: "me",
+    players: [
+      player("me", 1),
+      player("maya", 2, { isPlaying: false }),
+      player("noah", 3, { isPlaying: false }),
+      player("zara", 4, { isPlaying: false }),
+    ],
+    publicCards: [{ id: "public-1", isRevealed: false }],
+    messages: [],
+    ...overrides,
+  });
+
+  const renderGame = (
+    state: PublicGameState,
+    onAction: (action: MultiplayerAction, data?: unknown) => void = () => undefined,
+  ) =>
+    render(
+      <ChakraProvider value={defaultSystem}>
+        <GameTable state={state} actionPending={false} onAction={onAction} />
+      </ChakraProvider>,
+    );
+
+  test("translates selected player and public-card targets to existing actions", () => {
+    const onAction = vi.fn();
+    renderGame(gameState(), onAction);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select Maya" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reveal Maya's lowest card" }),
+    );
+    expect(onAction).toHaveBeenCalledWith("reveal-player", {
+      targetPlayerId: "maya",
+      minMax: "min",
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Select hidden public card 1" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reveal selected public card" }),
+    );
+    expect(onAction).toHaveBeenCalledWith("reveal-public", {
+      cardId: "public-1",
+    });
+  });
+
+  test("preserves legal self-targeting", () => {
+    const onAction = vi.fn();
+    renderGame(gameState(), onAction);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select Aldi" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reveal Aldi's highest card" }),
+    );
+
+    expect(onAction).toHaveBeenCalledWith("reveal-player", {
+      targetPlayerId: "me",
+      minMax: "max",
+    });
+  });
+
+  test("clears a selected target when the server timestamp advances", () => {
+    const { rerender } = renderGame(gameState());
+
+    fireEvent.click(screen.getByRole("button", { name: "Select Maya" }));
+    expect(
+      screen.getByRole("button", { name: "Reveal Maya's lowest card" }),
+    ).toBeDefined();
+
+    rerender(
+      <ChakraProvider value={defaultSystem}>
+        <GameTable
+          state={gameState({ timestamp: 2 })}
+          actionPending={false}
+          onAction={() => undefined}
+        />
+      </ChakraProvider>,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "Reveal Maya's lowest card" }),
+    ).toBeNull();
+  });
+
+  test("keeps observed challenge order and clears it after settlement", async () => {
+    const initial = gameState();
+    const { rerender } = renderGame(initial);
+
+    rerender(
+      <ChakraProvider value={defaultSystem}>
+        <GameTable
+          state={gameState({
+            timestamp: 2,
+            publicCards: [{ id: "public-1", isRevealed: true, number: 7 }],
+          })}
+          actionPending={false}
+          onAction={() => undefined}
+        />
+      </ChakraProvider>,
+    );
+
+    rerender(
+      <ChakraProvider value={defaultSystem}>
+        <GameTable
+          state={gameState({
+            timestamp: 3,
+            players: [
+              player("me", 1),
+              player("maya", 2, {
+                isPlaying: false,
+                hand: [{ id: "maya-1", isRevealed: true, number: 7 }],
+              }),
+              player("noah", 3, { isPlaying: false }),
+              player("zara", 4, { isPlaying: false }),
+            ],
+            publicCards: [{ id: "public-1", isRevealed: true, number: 7 }],
+          })}
+          actionPending={false}
+          onAction={() => undefined}
+        />
+      </ChakraProvider>,
+    );
+
+    await waitFor(() => {
+      const ribbon = screen.getByLabelText("Current challenge cards");
+      expect(ribbon.textContent).toBe("77");
+    });
+
+    rerender(
+      <ChakraProvider value={defaultSystem}>
+        <GameTable
+          state={gameState({ timestamp: 4 })}
+          actionPending={false}
+          onAction={() => undefined}
+        />
+      </ChakraProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("0 of 3 revealed")).toBeDefined();
+    });
+  });
+
+  test("shows a waiting placeholder when only one player is seated", () => {
+    renderGame(
+      gameState({
+        gameStage: "stage:lobby",
+        gameSubStage: null,
+        players: [player("me", 1, { isPlaying: false })],
+      }),
+    );
+
+    expect(screen.getByText("Waiting for players")).toBeDefined();
   });
 });
