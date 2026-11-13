@@ -4,7 +4,6 @@ import React from "react";
 import NanaCard from "@/components/NanaCard";
 import { Box, HStack } from "@chakra-ui/react";
 import { DisplayCard } from "@/types";
-import { useGameToast } from "@/lib/use-game-toast";
 
 const HandArea = ({
   isMe = false,
@@ -13,8 +12,6 @@ const HandArea = ({
   isMe: boolean;
   cards: DisplayCard[] | undefined;
 }) => {
-  const { toastInfo } = useGameToast();
-
   return (
     <HStack
       h={{ base: "auto", lg: "136px" }}
@@ -45,10 +42,16 @@ const HandArea = ({
               position: "absolute",
               top: !isMe && card.isRevealed ? "-32px" : "0",
             }}
-            onClick={() => toastInfo("You can only select a player's lowest or highest card")}
+            onClick={() => undefined}
             cardId={card.id}
             number={card.number}
             isRevealed={isMe || card.isRevealed}
+            interactive={false}
+            label={
+              isMe || card.isRevealed
+                ? `Card ${card.number}`
+                : "Hidden player card"
+            }
             w="100%"
             h="100%"
           />

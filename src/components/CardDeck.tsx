@@ -30,6 +30,8 @@ const CardDeck = ({ cards }: { cards: DisplayCard[] }) => {
               cardId={card.id}
               number={card.number}
               isRevealed={card.isRevealed}
+              interactive={false}
+              label="Card deck"
               w="90px"
               h="120px"
             />

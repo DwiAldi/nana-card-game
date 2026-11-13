@@ -137,6 +137,12 @@ const LocalPlayerArea = ({
                   cardId={card.id}
                   number={card.number}
                   isRevealed={isMe ? true : card.isRevealed}
+                  interactive={false}
+                  label={
+                    isMe || card.isRevealed
+                      ? `Card ${card.number}`
+                      : "Hidden player card"
+                  }
                   w="100%"
                   h="100%"
                 />

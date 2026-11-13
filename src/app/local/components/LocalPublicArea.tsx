@@ -41,6 +41,12 @@ const LocalPublicArea = ({
             cardId={card.id}
             number={card.number}
             isRevealed={card.isRevealed}
+            interactive={isMyTurn && !card.isRevealed}
+            label={
+              card.isRevealed
+                ? `Public card ${card.number}`
+                : `Reveal public card ${i + 1}`
+            }
             w="90px"
             h="120px"
             style={{

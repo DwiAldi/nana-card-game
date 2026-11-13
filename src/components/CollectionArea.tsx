@@ -57,6 +57,8 @@ const CollectionArea = ({ cards }: { cards: DisplayCard[] }) => {
                 cardId={c.id}
                 number={c.number}
                 isRevealed={true}
+                interactive={false}
+                label={`Collected card ${c.number}`}
                 w="45px"
                 h="60px"
               />

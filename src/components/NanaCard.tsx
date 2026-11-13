@@ -1,7 +1,12 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { motion, useSpring, type Transition } from "framer-motion";
+import {
+  motion,
+  useReducedMotion,
+  useSpring,
+  type Transition,
+} from "framer-motion";
 import { Box } from "@chakra-ui/react";
 import Image from "next/image";
 
@@ -50,7 +55,7 @@ const NanaCardBody = ({
           sizes="90px"
           style={{ objectFit: "fill" }}
           src={`/img/nana/${imgFileName}`}
-          alt="front"
+          alt=""
         />
       ) : (
         <Image
@@ -58,7 +63,7 @@ const NanaCardBody = ({
           sizes="90px"
           style={{ objectFit: "fill" }}
           src="/img/nana/card_back.png"
-          alt="back"
+          alt=""
         />
       )}
     </Box>
@@ -72,6 +77,10 @@ const NanaCard = ({
   h,
   onClick,
   isRevealed,
+  interactive = true,
+  selected = false,
+  disabled = false,
+  label,
   // onFlipToFront,
   // onFlipToBack,
   style,
@@ -83,6 +92,10 @@ const NanaCard = ({
   style?: React.CSSProperties;
   onClick: (cardId: string) => void;
   isRevealed: boolean;
+  interactive?: boolean;
+  selected?: boolean;
+  disabled?: boolean;
+  label: string;
   // onFlipToFront: any;
   // onFlipToBack: any;
 }) => {
@@ -90,6 +103,7 @@ const NanaCard = ({
   const [rotateYaxis, setRotateYaxis] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   const showFace = isRevealed && number !== undefined;
+  const reducedMotion = useReducedMotion();
 
   const handleMouseMove = (event: React.MouseEvent<HTMLDivElement>) => {
     const element = ref.current;
@@ -116,76 +130,108 @@ const NanaCard = ({
   const dy = useSpring(0, spring);
 
   useEffect(() => {
-    dx.set(-rotateXaxis);
-    dy.set(rotateYaxis);
-  }, [dx, dy, rotateXaxis, rotateYaxis]);
+    dx.set(reducedMotion ? 0 : -rotateXaxis);
+    dy.set(reducedMotion ? 0 : rotateYaxis);
+  }, [dx, dy, reducedMotion, rotateXaxis, rotateYaxis]);
 
-  return (
+  const cardTransition: Transition = reducedMotion
+    ? { duration: 0.15, ease: "linear" }
+    : spring;
+
+  const cardBody = (
     <motion.div
-      layoutId={cardId}
-      onClick={() => onClick(cardId)}
-      transition={spring}
+      ref={ref}
+      whileHover={reducedMotion || disabled || !interactive ? undefined : { scale: 1.04 }}
+      onMouseMove={reducedMotion ? undefined : handleMouseMove}
+      onMouseLeave={reducedMotion ? undefined : handleMouseEnd}
+      transition={cardTransition}
       style={{
-          perspective: "1200px",
-          transformStyle: "preserve-3d",
-          width: w,
-          height: h,
-          cursor: "pointer",
-        ...style,
+        width: "100%",
+        height: "100%",
+        rotateX: dx,
+        rotateY: dy,
       }}
     >
-      <motion.div
-        ref={ref}
-        whileHover={{ scale: 1.1 }} //Change the scale of zooming in when hovering
-        onMouseMove={handleMouseMove}
-        onMouseLeave={handleMouseEnd}
-        transition={spring}
+      <div
         style={{
+          perspective: "1200px",
+          transformStyle: "preserve-3d",
           width: "100%",
           height: "100%",
-          rotateX: dx,
-          rotateY: dy,
         }}
       >
-        <div
+        <motion.div
+          animate={{ rotateY: showFace ? -180 : 0 }}
+          transition={cardTransition}
           style={{
-            perspective: "1200px",
-            transformStyle: "preserve-3d",
             width: "100%",
             height: "100%",
+            zIndex: showFace ? 0 : 1,
+            backfaceVisibility: "hidden",
+            position: "absolute",
           }}
         >
+          <NanaCardBody variant="back" />
+        </motion.div>
+        {showFace && (
           <motion.div
-            animate={{ rotateY: showFace ? -180 : 0 }}
-            transition={spring}
+            initial={{ rotateY: reducedMotion ? 0 : 180 }}
+            animate={{ rotateY: 0 }}
+            transition={cardTransition}
             style={{
               width: "100%",
               height: "100%",
-              zIndex: showFace ? 0 : 1,
-              backfaceVisibility: "hidden",
-              position: "absolute",
-            }}
-          >
-            <NanaCardBody variant="back" />
-          </motion.div>
-          {showFace && <motion.div
-            initial={{ rotateY: 180 }}
-            animate={{ rotateY: showFace ? 0 : 180 }}
-            transition={spring}
-            style={{
-              width: "100%",
-              height: "100%",
-              zIndex: showFace ? 1 : 0,
+              zIndex: 1,
               backfaceVisibility: "hidden",
               position: "absolute",
             }}
           >
             <NanaCardBody number={number} variant="front" />
           </motion.div>
-          }
-        </div>
-      </motion.div>
-      {/*<span style={{ position: "absolute", bottom: 0 }}>{cardId}</span>*/}
+        )}
+      </div>
+    </motion.div>
+  );
+
+  const wrapperStyle: React.CSSProperties = {
+    ...style,
+    perspective: "1200px",
+    transformStyle: "preserve-3d",
+    width: w,
+    height: h,
+    cursor: interactive ? (disabled ? "not-allowed" : "pointer") : "default",
+    border: selected ? "3px solid var(--nana-turn-gold)" : 0,
+    borderRadius: "12px",
+    background: "transparent",
+    padding: 0,
+  };
+
+  if (interactive) {
+    return (
+      <motion.button
+        type="button"
+        layoutId={cardId}
+        aria-label={label}
+        aria-pressed={selected}
+        disabled={disabled}
+        onClick={() => onClick(cardId)}
+        transition={cardTransition}
+        style={wrapperStyle}
+      >
+        {cardBody}
+      </motion.button>
+    );
+  }
+
+  return (
+    <motion.div
+      layoutId={cardId}
+      role="img"
+      aria-label={label}
+      transition={cardTransition}
+      style={wrapperStyle}
+    >
+      {cardBody}
     </motion.div>
   );
 };

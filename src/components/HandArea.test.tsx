@@ -2,12 +2,8 @@
 
 import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import HandArea from "./HandArea";
-
-vi.mock("@/lib/use-game-toast", () => ({
-  useGameToast: () => ({ toastInfo: vi.fn() }),
-}));
 
 const renderHand = (isMe: boolean) =>
   render(
@@ -23,15 +19,15 @@ describe("HandArea", () => {
   it("shows a viewer-owned known card face-up without marking it publicly revealed", () => {
     renderHand(true);
 
-    expect(screen.getByAltText("front").getAttribute("src")).toBe(
-      "/img/nana/card_7.png",
-    );
+    const card = screen.getByRole("img", { name: "Card 7" });
+    expect(card.querySelector('img[src="/img/nana/card_7.png"]')).not.toBeNull();
   });
 
   it("keeps the same hidden card face-down for an opponent", () => {
     renderHand(false);
 
-    expect(screen.queryByAltText("front")).toBeNull();
-    expect(screen.getByAltText("back")).toBeDefined();
+    const card = screen.getByRole("img", { name: "Hidden player card" });
+    expect(card.querySelector('img[src="/img/nana/card_7.png"]')).toBeNull();
+    expect(card.querySelector('img[src="/img/nana/card_back.png"]')).not.toBeNull();
   });
 });
