@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 
 import NanaCard from "@/components/NanaCard";
+import type { PublicPlayer } from "@/types";
 import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, test, vi } from "vitest";
 import { ChallengeRibbon } from "./ChallengeRibbon";
 import { TurnHud } from "./TurnHud";
+import { ActionDock, type TableTarget } from "./ActionDock";
+import { PlayerSeat } from "./PlayerSeat";
 
 const renderCard = (card: ReactNode) =>
   render(<ChakraProvider value={defaultSystem}>{card}</ChakraProvider>);
@@ -138,5 +141,108 @@ describe("ChallengeRibbon", () => {
     expect(screen.getByText("Checking the challenge…")).toBeDefined();
     expect(screen.getAllByTestId("challenge-slot")).toHaveLength(3);
     expect(screen.getByText("7")).toBeDefined();
+  });
+});
+
+describe("ActionDock", () => {
+  test("offers lowest and highest for a selected player", () => {
+    const onReveal = vi.fn();
+    const target: TableTarget = {
+      kind: "player",
+      playerId: "maya",
+      playerName: "Maya",
+    };
+
+    render(<ActionDock target={target} disabled={false} onReveal={onReveal} />);
+    screen.getByRole("button", { name: "Reveal Maya's lowest card" }).click();
+    screen.getByRole("button", { name: "Reveal Maya's highest card" }).click();
+
+    expect(onReveal).toHaveBeenNthCalledWith(1, {
+      kind: "player",
+      playerId: "maya",
+      minMax: "min",
+    });
+    expect(onReveal).toHaveBeenNthCalledWith(2, {
+      kind: "player",
+      playerId: "maya",
+      minMax: "max",
+    });
+  });
+
+  test("offers one explicit public-card reveal", () => {
+    const onReveal = vi.fn();
+    const target: TableTarget = { kind: "public", cardId: "public-1" };
+
+    render(<ActionDock target={target} disabled={false} onReveal={onReveal} />);
+    screen.getByRole("button", { name: "Reveal selected public card" }).click();
+
+    expect(onReveal).toHaveBeenCalledWith({
+      kind: "public",
+      cardId: "public-1",
+    });
+  });
+
+  test("renders nothing without a selected target", () => {
+    const { container } = render(
+      <ActionDock target={null} disabled={false} onReveal={() => undefined} />,
+    );
+
+    expect(container.childElementCount).toBe(0);
+  });
+});
+
+describe("PlayerSeat", () => {
+  const player: PublicPlayer = {
+    id: "me",
+    name: "Aldi",
+    seat: 1,
+    isHost: true,
+    isWinner: false,
+    isPlaying: true,
+    hand: [{ id: "known-seven", isRevealed: false, number: 7 }],
+    collection: [
+      { id: "set-1", isRevealed: true, number: 4 },
+      { id: "set-2", isRevealed: true, number: 4 },
+      { id: "set-3", isRevealed: true, number: 4 },
+    ],
+  };
+
+  test("keeps the viewer seat selectable for legal self-reveals", () => {
+    const onSelect = vi.fn();
+
+    renderCard(
+      <PlayerSeat
+        player={player}
+        position="south"
+        isViewer
+        canSelect
+        selected={false}
+        onSelect={onSelect}
+      />,
+    );
+
+    screen.getByRole("button", { name: "Select Aldi" }).click();
+    expect(onSelect).toHaveBeenCalledWith(player);
+    expect(screen.getByText(/1 set/)).toBeDefined();
+    expect(screen.getByText("Active turn")).toBeDefined();
+    expect(screen.getByRole("img", { name: "Your card 7" })).toBeDefined();
+  });
+
+  test("disables target selection when reveal actions are unavailable", () => {
+    renderCard(
+      <PlayerSeat
+        player={player}
+        position="south"
+        isViewer
+        canSelect={false}
+        selected={false}
+        onSelect={() => undefined}
+      />,
+    );
+
+    expect(
+      (screen.getByRole("button", { name: "Select Aldi" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
   });
 });
