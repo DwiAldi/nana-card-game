@@ -9,7 +9,7 @@ const viewer: PublicPlayer = {
   isHost: true,
   isWinner: false,
   isPlaying: true,
-  hand: [{ id: "viewer-hidden", isRevealed: false }],
+  hand: [{ id: "viewer-hidden", isRevealed: false, number: 11 }],
   collection: [],
 };
 
@@ -66,13 +66,31 @@ describe("createMultiplayerTableView", () => {
     expect(view.revealedCards.map((card) => card.number)).toEqual([7]);
   });
 
+  it("counts an actually revealed viewer card", () => {
+    const players: PublicPlayer[] = [
+      {
+        ...viewer,
+        hand: [
+          { id: "viewer-known", isRevealed: false, number: 11 },
+          { id: "viewer-seven", isRevealed: true, number: 7 },
+        ],
+      },
+      opponent,
+    ];
+
+    const view = createMultiplayerTableView(createState({ players }));
+
+    expect(view.revealedCards.map((card) => card.number)).toEqual([7]);
+    expect(view.revealStep).toBe(2);
+  });
+
   it("combines only revealed cards from every hand and public cards", () => {
     const players: PublicPlayer[] = [
       {
         ...viewer,
         hand: [
           { id: "viewer-three", isRevealed: true, number: 3 },
-          { id: "viewer-hidden", isRevealed: false },
+          { id: "viewer-hidden", isRevealed: false, number: 11 },
         ],
       },
       {
@@ -110,6 +128,19 @@ describe("createMultiplayerTableView", () => {
     );
 
     expect(view.status).toBe("playing");
+    expect(view.canReveal).toBe(false);
+  });
+
+  it("disables viewer actions while an opponent is active", () => {
+    const players: PublicPlayer[] = [
+      { ...viewer, isPlaying: false },
+      { ...opponent, isPlaying: true },
+    ];
+
+    const view = createMultiplayerTableView(createState({ players }));
+
+    expect(view.activePlayer).toBe(players[1]);
+    expect(view.isViewerTurn).toBe(false);
     expect(view.canReveal).toBe(false);
   });
 

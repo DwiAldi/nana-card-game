@@ -254,6 +254,7 @@ describe("secure game API", () => {
     expect(joined).toBeInstanceOf(Response);
     const joinedBody = await joined.json();
     expect(joinedBody.players[0].hand[0].number).toBe(7);
+    expect(joinedBody.players[0].hand[0].isRevealed).toBe(false);
     expect(joinedBody.players[1].hand[0]).not.toHaveProperty("number");
     expect(JSON.stringify(joinedBody)).not.toContain("nana_session");
 

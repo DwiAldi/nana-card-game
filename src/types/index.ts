@@ -32,16 +32,18 @@ export interface Card {
 /**
  * Public card projection for networked play.
  *
- * Hidden cards expose only their opaque id; a card's number is present if
- * and only if the card is revealed. Opaque ids are unrelated to card values,
- * so a hidden card's value can never be derived from its id.
+ * Hidden cards expose their opaque id and remain `isRevealed: false`. A
+ * viewer-owned hidden hand card may also carry its number as private
+ * knowledge; hidden cards belonging to other players stay numberless.
+ * Opaque ids are unrelated to card values, so a hidden card's value can never
+ * be derived from its id.
  *
  * The projection is viewer-scoped: inside the viewer's own hand, hidden
  * cards carry their number (the owner may always see their own cards),
  * while every other player's hidden cards stay numberless.
  */
 export type PublicCard =
-  | { id: string; isRevealed: false; number?: never }
+  | { id: string; isRevealed: false; number?: number }
   | { id: string; isRevealed: true; number: number };
 
 /** Card fields required by shared local/network rendering components. */

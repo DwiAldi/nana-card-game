@@ -16,8 +16,9 @@ import type {
  * card values can never leak into a response.
  *
  * Rules:
- * - A card's number appears only when the card is revealed; hidden cards
- *   carry just their opaque id.
+ * - A publicly revealed card carries its number with `isRevealed: true`.
+ *   Hidden cards remain `isRevealed: false`; only the viewer's own hidden
+ *   hand cards may also carry a privately visible number.
  * - The projection is viewer-scoped: the player whose id equals `viewerId`
  *   sees their own hand with real numbers, because a player may always look
  *   at their own cards. Every other player's hand stays concealed, so one
@@ -32,17 +33,19 @@ import type {
  * Serializes a single card.
  *
  * `revealNumber` is set for the viewer's own hand only: the owner of a card
- * may always see its value, so their hidden cards are serialized as revealed
- * with their number. Any other card keeps the concealment rule and exposes
- * nothing but its opaque id.
+ * may always see its value, but the card's actual `isRevealed` state is
+ * preserved. Any other hidden card exposes nothing but its opaque id.
  */
 function toPublicCard(card: Card, revealNumber = false): PublicCard {
   if (card.id === "") {
     // Stable empty slot for a removed card; never carries a value.
     return { id: "", isRevealed: false };
   }
-  if (card.isRevealed || revealNumber) {
+  if (card.isRevealed) {
     return { id: card.id, isRevealed: true, number: card.number };
+  }
+  if (revealNumber) {
+    return { id: card.id, isRevealed: false, number: card.number };
   }
   return { id: card.id, isRevealed: false };
 }

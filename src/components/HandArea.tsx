@@ -33,7 +33,7 @@ const HandArea = ({
             onClick={() => toastInfo("You can only select a player's lowest or highest card")}
             cardId={card.id}
             number={card.number}
-            isRevealed={card.isRevealed}
+            isRevealed={isMe || card.isRevealed}
             w="90px"
             h="120px"
           />
