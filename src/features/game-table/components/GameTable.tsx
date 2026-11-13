@@ -22,6 +22,7 @@ type RevealedCard = Extract<PublicCard, { isRevealed: true }>;
 interface TablePresentationState {
   timestamp: number;
   canReveal: boolean;
+  revealedCardSignature: string;
   target: TableTarget | null;
   challengeCards: RevealedCard[];
 }
@@ -55,22 +56,32 @@ export function GameTable({ state, actionPending, onAction }: GameTableProps) {
   const [presentation, setPresentation] = useState<TablePresentationState>(() => ({
     timestamp: state.timestamp,
     canReveal: view.canReveal,
+    revealedCardSignature: view.revealedCards.map((card) => card.id).join(","),
     target: null,
     challengeCards: view.revealedCards,
   }));
 
+  const revealedCardSignature = view.revealedCards
+    .map((card) => card.id)
+    .join(",");
   let currentPresentation = presentation;
   if (
     presentation.timestamp !== state.timestamp ||
-    presentation.canReveal !== view.canReveal
+    presentation.canReveal !== view.canReveal ||
+    presentation.revealedCardSignature !== revealedCardSignature
   ) {
     const timestampChanged = presentation.timestamp !== state.timestamp;
+    const revealedCardsChanged =
+      presentation.revealedCardSignature !== revealedCardSignature;
     currentPresentation = {
       timestamp: state.timestamp,
       canReveal: view.canReveal,
+      revealedCardSignature,
       target:
-        timestampChanged || !view.canReveal ? null : presentation.target,
-      challengeCards: timestampChanged
+        timestampChanged || revealedCardsChanged || !view.canReveal
+          ? null
+          : presentation.target,
+      challengeCards: timestampChanged || revealedCardsChanged
         ? reconcileChallengeCards(
             presentation.challengeCards,
             view.revealedCards,

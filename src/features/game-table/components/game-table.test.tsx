@@ -378,6 +378,30 @@ describe("GameTable", () => {
     expect(screen.getByRole("status").textContent).toBe(initialMessage);
   });
 
+  test("tracks a confirmed reveal even when the server timestamp is unchanged", () => {
+    const { rerender } = renderGame(gameState());
+
+    fireEvent.click(screen.getByRole("button", { name: "Select Maya" }));
+    rerender(
+      <ChakraProvider value={defaultSystem}>
+        <GameTable
+          state={gameState({
+            publicCards: [{ id: "public-1", isRevealed: true, number: 7 }],
+          })}
+          actionPending={false}
+          onAction={() => undefined}
+        />
+      </ChakraProvider>,
+    );
+
+    expect(screen.getByLabelText("Current challenge cards").textContent).toBe(
+      "7",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Reveal Maya's lowest card" }),
+    ).toBeNull();
+  });
+
   test("keeps observed challenge order and clears it after settlement", async () => {
     const initial = gameState();
     const { rerender } = renderGame(initial);
