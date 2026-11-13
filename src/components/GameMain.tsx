@@ -108,11 +108,10 @@ export default function GameMain({
       />
 
       <Box
-        position={{ base: "static", lg: "fixed" }}
-        bottom="2"
-        left="2"
-        zIndex="7"
+        position="static"
         w={{ base: "100%", lg: "min(320px, 100%)" }}
+        ml={{ base: "0", lg: "1rem" }}
+        pb="1rem"
       >
         <ChatArea
           messages={serverState.messages}

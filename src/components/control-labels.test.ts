@@ -20,9 +20,9 @@ describe("utility control labels", () => {
     expect(roomPage).toContain('top={{ base: "3.6rem", lg: "16px" }}');
   });
 
-  test("keeps chat in normal flow below the desktop table breakpoint", () => {
+  test("keeps chat in normal flow so it cannot cover player card controls", () => {
     expect(source("src/components/GameMain.tsx")).toContain(
-      'position={{ base: "static", lg: "fixed" }}',
+      'position="static"',
     );
   });
 });

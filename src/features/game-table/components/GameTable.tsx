@@ -5,10 +5,9 @@ import type { MultiplayerAction, PublicCard, PublicGameState } from "@/types";
 import { useMemo, useState } from "react";
 import { createMultiplayerTableView } from "../model/game-table-view";
 import { createSeatLayout } from "../model/seat-layout";
-import { ActionDock, type RevealChoice, type TableTarget } from "./ActionDock";
 import { ChallengeRibbon } from "./ChallengeRibbon";
 import styles from "./game-table.module.css";
-import { PlayerSeat } from "./PlayerSeat";
+import { PlayerSeat, type MinMax } from "./PlayerSeat";
 import { TurnHud } from "./TurnHud";
 
 interface GameTableProps {
@@ -23,7 +22,6 @@ interface TablePresentationState {
   timestamp: number;
   canReveal: boolean;
   revealedCardSignature: string;
-  target: TableTarget | null;
   challengeCards: RevealedCard[];
 }
 
@@ -53,13 +51,14 @@ export function GameTable({ state, actionPending, onAction }: GameTableProps) {
     () => createSeatLayout(state.players, state.viewerId),
     [state.players, state.viewerId],
   );
-  const [presentation, setPresentation] = useState<TablePresentationState>(() => ({
-    timestamp: state.timestamp,
-    canReveal: view.canReveal,
-    revealedCardSignature: view.revealedCards.map((card) => card.id).join(","),
-    target: null,
-    challengeCards: view.revealedCards,
-  }));
+  const [presentation, setPresentation] = useState<TablePresentationState>(
+    () => ({
+      timestamp: state.timestamp,
+      canReveal: view.canReveal,
+      revealedCardSignature: view.revealedCards.map((card) => card.id).join(","),
+      challengeCards: view.revealedCards,
+    }),
+  );
 
   const revealedCardSignature = view.revealedCards
     .map((card) => card.id)
@@ -77,39 +76,27 @@ export function GameTable({ state, actionPending, onAction }: GameTableProps) {
       timestamp: state.timestamp,
       canReveal: view.canReveal,
       revealedCardSignature,
-      target:
-        timestampChanged || revealedCardsChanged || !view.canReveal
-          ? null
-          : presentation.target,
-      challengeCards: timestampChanged || revealedCardsChanged
-        ? reconcileChallengeCards(
-            presentation.challengeCards,
-            view.revealedCards,
-          )
-        : presentation.challengeCards,
+      challengeCards:
+        timestampChanged || revealedCardsChanged
+          ? reconcileChallengeCards(
+              presentation.challengeCards,
+              view.revealedCards,
+            )
+          : presentation.challengeCards,
     };
     setPresentation(currentPresentation);
   }
 
-  const { target, challengeCards } = currentPresentation;
-  const setTarget = (nextTarget: TableTarget) =>
-    setPresentation((current) => ({ ...current, target: nextTarget }));
+  const { challengeCards } = currentPresentation;
+  const canReveal = view.canReveal && !actionPending;
 
-  const reveal = (choice: RevealChoice) => {
-    if (choice.kind === "public") {
-      onAction("reveal-public", { cardId: choice.cardId });
-      return;
-    }
-
-    onAction("reveal-player", {
-      targetPlayerId: choice.playerId,
-      minMax: choice.minMax,
-    });
-  };
+  const revealFromPlayer = (playerId: string, minMax: MinMax) =>
+    onAction("reveal-player", { targetPlayerId: playerId, minMax });
 
   const viewerSeat = seats.find((seat) => seat.player.id === state.viewerId);
-  const opponentSeats = seats.filter((seat) => seat.player.id !== state.viewerId);
-  const canChooseTarget = view.canReveal && !actionPending;
+  const opponentSeats = seats.filter(
+    (seat) => seat.player.id !== state.viewerId,
+  );
 
   return (
     <main className={styles.table} aria-label="NANA game table">
@@ -122,10 +109,7 @@ export function GameTable({ state, actionPending, onAction }: GameTableProps) {
         />
       </div>
 
-      <div
-        className={styles.board}
-        data-player-count={state.players.length}
-      >
+      <div className={styles.board} data-player-count={state.players.length}>
         <div className={styles.opponents} aria-label="Other players">
           {opponentSeats.map(({ player, position }) => (
             <PlayerSeat
@@ -133,18 +117,9 @@ export function GameTable({ state, actionPending, onAction }: GameTableProps) {
               player={player}
               position={position}
               isViewer={false}
-              canSelect={
-                canChooseTarget &&
-                player.hand.some((card) => card.id !== "" && !card.isRevealed)
-              }
-              selected={target?.kind === "player" && target.playerId === player.id}
-              onSelect={(selectedPlayer) =>
-                setTarget({
-                  kind: "player",
-                  playerId: selectedPlayer.id,
-                  playerName: selectedPlayer.name,
-                })
-              }
+              canReveal={canReveal}
+              revealPending={actionPending}
+              onReveal={(minMax) => revealFromPlayer(player.id, minMax)}
             />
           ))}
         </div>
@@ -161,18 +136,17 @@ export function GameTable({ state, actionPending, onAction }: GameTableProps) {
                   number={card.number}
                   isRevealed={card.isRevealed}
                   interactive={!card.isRevealed}
-                  selected={target?.kind === "public" && target.cardId === card.id}
-                  disabled={!canChooseTarget}
+                  disabled={!canReveal}
                   label={
                     card.isRevealed
                       ? `Public card ${card.number}`
-                      : `Select hidden public card ${index + 1}`
+                      : `Reveal public card ${index + 1}`
                   }
-                  onClick={() =>
-                    setTarget({ kind: "public", cardId: card.id })
+                  onClick={(cardId) =>
+                    onAction("reveal-public", { cardId })
                   }
                   w="clamp(52px, 7vw, 82px)"
-                  h="clamp(69px, 9.33vw, 109px)"
+                  h="clamp(80px, 10.7vw, 126px)"
                 />
               ) : (
                 <span
@@ -183,39 +157,18 @@ export function GameTable({ state, actionPending, onAction }: GameTableProps) {
               ),
             )}
           </div>
-
         </section>
 
         <div className={styles.viewerDock}>
-          <div className={styles.actionArea}>
-            <ActionDock
-              target={target}
-              disabled={!view.canReveal || actionPending}
-              onReveal={reveal}
-            />
-          </div>
-
           {viewerSeat ? (
             <PlayerSeat
               player={viewerSeat.player}
               position={viewerSeat.position}
               isViewer
-              canSelect={
-                canChooseTarget &&
-                viewerSeat.player.hand.some(
-                  (card) => card.id !== "" && !card.isRevealed,
-                )
-              }
-              selected={
-                target?.kind === "player" &&
-                target.playerId === viewerSeat.player.id
-              }
-              onSelect={(selectedPlayer) =>
-                setTarget({
-                  kind: "player",
-                  playerId: selectedPlayer.id,
-                  playerName: selectedPlayer.name,
-                })
+              canReveal={canReveal}
+              revealPending={actionPending}
+              onReveal={(minMax) =>
+                revealFromPlayer(viewerSeat.player.id, minMax)
               }
             />
           ) : (

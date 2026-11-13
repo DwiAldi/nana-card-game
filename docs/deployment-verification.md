@@ -351,3 +351,36 @@ and `/tmp/opencode/nana-final-keyboard.png`.
   mobile browser may still gate fullscreen on its own gesture policy.
 - The controlled game-over state is verification scaffolding, not a product
   surface.
+
+### Post-Phase 1 tabletop usability adjustment — 2026-11-13
+
+Playtest feedback identified three problems: captured sets appeared hidden in
+the new player seats, the hand looked flat, and selecting a seat before using a
+remote Action Dock made revealing a card feel disconnected from the cards.
+
+- The server already projected collected cards face-up to every player. The
+  table now displays each player's sets as a labeled, face-up triplet with its
+  number and count (`4 × 3`); opponent hands remain concealed.
+- Hands retain the source artwork's aspect ratio and overlap at a minimum
+  44px card width instead of compressing the middle cards. Shadow and a small
+  edge-card tilt give the row depth; reduced motion removes the tilt.
+- During the viewer's turn, the lowest and highest **hidden** cards of every
+  hand are the native reveal buttons. One hidden card exposes a single action;
+  public cards also reveal in one click. Pending actions are disabled. The
+  existing server action payloads (`targetPlayerId`, `minMax`, `cardId`) and
+  self-targeting rule are unchanged. The old two-step Action Dock was removed.
+- Desktop chat now sits below the table like mobile chat so it cannot cover
+  edge-card buttons at the southwest seat.
+
+Verification: 22 test files passed, 4 Redis integration files skipped; 319
+tests passed, 46 skipped of 365. Typecheck and lint passed, and the Node 26
+production runtime image built. In a disposable Redis/Chromium session, the
+2- and 6-player tables were checked at 390, 768, 1024, and 1440px. Both
+players' injected test sets appeared face-up in all viewports; no page-level
+  horizontal overflow or covered edge-card centers remained after scrolling
+  them into view. Edge buttons measured at least 44px wide. At 390px, keyboard
+  focus showed a 3px outline and Enter on Player2's lowest edge card filled the
+  first challenge slot. At 200% zoom the viewer's reveal
+control was inside the visual viewport; reduced motion resolved the hand's
+edge transform to `none`. The three-card sets in this visual check were
+injected only into disposable test Redis, not into production code.

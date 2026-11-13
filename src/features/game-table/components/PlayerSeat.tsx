@@ -1,27 +1,70 @@
 import NanaCard from "@/components/NanaCard";
-import type { PublicPlayer } from "@/types";
+import type { PublicCard, PublicPlayer } from "@/types";
+import type { CSSProperties } from "react";
 import type { SeatPosition } from "../model/seat-layout";
+import styles from "./game-table.module.css";
+
+export type MinMax = "min" | "max";
 
 interface PlayerSeatProps {
   player: PublicPlayer;
   position: SeatPosition;
   isViewer: boolean;
-  canSelect: boolean;
-  selected: boolean;
-  onSelect: (player: PublicPlayer) => void;
+  /** The viewer may reveal right now: their turn, playing, nothing pending. */
+  canReveal: boolean;
+  /** A reveal is in flight; the controls stay visible but inert. */
+  revealPending: boolean;
+  onReveal: (minMax: MinMax) => void;
 }
+
+/**
+ * Groups collected cards by number.
+ *
+ * A collection is public knowledge: the three cards of a set are visible to
+ * every player, and their numbers are what opponents reason about when they
+ * track which sum-7 links are forming.
+ */
+const groupCollectedCards = (cards: PublicCard[]) => {
+  const groups: { number: number; cards: PublicCard[] }[] = [];
+  for (const card of cards) {
+    if (card.number === undefined) continue;
+    const existing = groups.find((group) => group.number === card.number);
+    if (existing) existing.cards.push(card);
+    else groups.push({ number: card.number, cards: [card] });
+  }
+  return groups;
+};
 
 export function PlayerSeat({
   player,
   position,
   isViewer,
-  canSelect,
-  selected,
-  onSelect,
+  canReveal,
+  revealPending,
+  onReveal,
 }: PlayerSeatProps) {
   const hand = player.hand.filter((card) => card.id !== "");
-  const collectedCards = player.collection.filter((card) => card.id !== "");
-  const setCount = Math.floor(collectedCards.length / 3);
+  const collected = player.collection.filter((card) => card.id !== "");
+  const setGroups = groupCollectedCards(collected);
+  const setCount = Math.floor(collected.length / 3);
+
+  // Hands are dealt in ascending order and keep that order as cards are
+  // revealed, so the first hidden card really is the hand's lowest and the
+  // last hidden card really is its highest. Those two end cards are the
+  // reveal controls; every card between them is display only.
+  const hidden = hand.filter((card) => !card.isRevealed);
+  const lowestId = hidden[0]?.id;
+  const highestId = hidden.length > 1 ? hidden[hidden.length - 1].id : undefined;
+  const soleCard = hidden.length === 1;
+  const canRevealHand = canReveal && hidden.length > 0;
+
+  const cardLabel = (card: PublicCard) => {
+    const face = isViewer || card.isRevealed;
+    if (!face) return `Hidden ${player.name} card`;
+    return isViewer
+      ? `Your card ${card.number}`
+      : `${player.name}'s revealed card ${card.number}`;
+  };
 
   return (
     <section
@@ -40,44 +83,98 @@ export function PlayerSeat({
           {player.isPlaying && <p>Active turn</p>}
         </div>
         <p className="nana-numeric">
-          {setCount} {setCount === 1 ? "set" : "sets"} · {hand.length} cards
+          {setCount} {setCount === 1 ? "set" : "sets"} · {hand.length} in hand
         </p>
       </header>
 
-      <div aria-label={`${player.name}'s hand`} data-player-hand>
+      {setGroups.length > 0 && (
+        <div
+          className={styles.sets}
+          role="group"
+          aria-label={`${player.name}'s collected sets`}
+        >
+          <span className={styles.setsTitle}>Collected sets</span>
+          {setGroups.map((group) => (
+            <div
+              className={styles.setGroup}
+              key={group.number}
+              role="group"
+              aria-label={`Set of ${group.number}s`}
+            >
+              {group.cards.map((card) => (
+                <span className={styles.setCard} key={card.id}>
+                  <NanaCard
+                    cardId={card.id}
+                    number={card.number}
+                    isRevealed
+                    interactive={false}
+                    label={`Collected card ${card.number}`}
+                    onClick={() => undefined}
+                    w="100%"
+                    h="100%"
+                  />
+                </span>
+              ))}
+              <span className={styles.setValue}>{group.number} × 3</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div
+        className={styles.hand}
+        aria-label={`${player.name}'s hand`}
+        data-player-hand
+        style={{ "--hand-count": hand.length } as CSSProperties}
+      >
         {hand.map((card) => {
           const showFace = isViewer || card.isRevealed;
-          const label = showFace
-            ? isViewer
-              ? `Your card ${card.number}`
-              : `${player.name}'s revealed card ${card.number}`
-            : `Hidden ${player.name} card`;
+          const isLow = canRevealHand && card.id === lowestId;
+          const isHigh = canRevealHand && card.id === highestId;
+          const cue = soleCard ? "last" : isLow ? "low" : "high";
+
+          if (isLow || isHigh) {
+            const minMax: MinMax = isLow ? "min" : "max";
+            const name = soleCard
+              ? `${player.name}'s last hidden card`
+              : `${player.name}'s ${minMax === "min" ? "lowest" : "highest"} card`;
+
+            return (
+              <span className={styles.handCard} key={card.id}>
+                <NanaCard
+                  cardId={card.id}
+                  number={card.number}
+                  isRevealed={showFace}
+                  interactive
+                  disabled={revealPending}
+                  label={`Reveal ${name}`}
+                  onClick={() => onReveal(minMax)}
+                  w="100%"
+                  h="100%"
+                />
+                <span className={styles.cardCue} aria-hidden="true">
+                  {cue}
+                </span>
+              </span>
+            );
+          }
 
           return (
-            <NanaCard
-              key={card.id}
-              cardId={card.id}
-              number={card.number}
-              isRevealed={showFace}
-              interactive={false}
-              label={label}
-              onClick={() => undefined}
-              w="clamp(42px, 6vw, 64px)"
-              h="clamp(56px, 8vw, 86px)"
-            />
+            <span className={styles.handCard} key={card.id}>
+              <NanaCard
+                cardId={card.id}
+                number={card.number}
+                isRevealed={showFace}
+                interactive={false}
+                label={cardLabel(card)}
+                onClick={() => undefined}
+                w="100%"
+                h="100%"
+              />
+            </span>
           );
         })}
       </div>
-
-      <button
-        type="button"
-        aria-label={`Select ${player.name}`}
-        aria-pressed={selected}
-        disabled={!canSelect}
-        onClick={() => onSelect(player)}
-      >
-        {selected ? "Selected" : `Choose ${player.name}`}
-      </button>
     </section>
   );
 }

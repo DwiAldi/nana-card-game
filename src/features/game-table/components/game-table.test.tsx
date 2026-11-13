@@ -8,7 +8,6 @@ import type { ReactNode } from "react";
 import { describe, expect, test, vi } from "vitest";
 import { ChallengeRibbon } from "./ChallengeRibbon";
 import { TurnHud } from "./TurnHud";
-import { ActionDock, type TableTarget } from "./ActionDock";
 import { PlayerSeat } from "./PlayerSeat";
 import { GameTable } from "./GameTable";
 
@@ -145,53 +144,6 @@ describe("ChallengeRibbon", () => {
   });
 });
 
-describe("ActionDock", () => {
-  test("offers lowest and highest for a selected player", () => {
-    const onReveal = vi.fn();
-    const target: TableTarget = {
-      kind: "player",
-      playerId: "maya",
-      playerName: "Maya",
-    };
-
-    render(<ActionDock target={target} disabled={false} onReveal={onReveal} />);
-    screen.getByRole("button", { name: "Reveal Maya's lowest card" }).click();
-    screen.getByRole("button", { name: "Reveal Maya's highest card" }).click();
-
-    expect(onReveal).toHaveBeenNthCalledWith(1, {
-      kind: "player",
-      playerId: "maya",
-      minMax: "min",
-    });
-    expect(onReveal).toHaveBeenNthCalledWith(2, {
-      kind: "player",
-      playerId: "maya",
-      minMax: "max",
-    });
-  });
-
-  test("offers one explicit public-card reveal", () => {
-    const onReveal = vi.fn();
-    const target: TableTarget = { kind: "public", cardId: "public-1" };
-
-    render(<ActionDock target={target} disabled={false} onReveal={onReveal} />);
-    screen.getByRole("button", { name: "Reveal selected public card" }).click();
-
-    expect(onReveal).toHaveBeenCalledWith({
-      kind: "public",
-      cardId: "public-1",
-    });
-  });
-
-  test("renders nothing without a selected target", () => {
-    const { container } = render(
-      <ActionDock target={null} disabled={false} onReveal={() => undefined} />,
-    );
-
-    expect(container.childElementCount).toBe(0);
-  });
-});
-
 describe("PlayerSeat", () => {
   const player: PublicPlayer = {
     id: "me",
@@ -208,43 +160,91 @@ describe("PlayerSeat", () => {
     ],
   };
 
-  test("keeps the viewer seat selectable for legal self-reveals", () => {
-    const onSelect = vi.fn();
+  test("shows the viewer's collection face-up and allows the last hidden card", () => {
+    const onReveal = vi.fn();
 
     renderCard(
       <PlayerSeat
         player={player}
         position="south"
         isViewer
-        canSelect
-        selected={false}
-        onSelect={onSelect}
+        canReveal
+        revealPending={false}
+        onReveal={onReveal}
       />,
     );
 
-    screen.getByRole("button", { name: "Select Aldi" }).click();
-    expect(onSelect).toHaveBeenCalledWith(player);
+    screen.getByRole("button", { name: "Reveal Aldi's last hidden card" }).click();
+    expect(onReveal).toHaveBeenCalledWith("min");
     expect(screen.getByText(/1 set/)).toBeDefined();
     expect(screen.getByText("Active turn")).toBeDefined();
-    expect(screen.getByRole("img", { name: "Your card 7" })).toBeDefined();
+    expect(screen.getByRole("group", { name: "Set of 4s" }).querySelectorAll('[role="img"]')).toHaveLength(3);
+    expect(screen.getByText("Collected sets")).toBeDefined();
+    expect(screen.getByText("4 × 3")).toBeDefined();
   });
 
-  test("disables target selection when reveal actions are unavailable", () => {
+  test("shows an opponent's collected set without exposing hidden hand numbers", () => {
     renderCard(
       <PlayerSeat
-        player={player}
-        position="south"
-        isViewer
-        canSelect={false}
-        selected={false}
-        onSelect={() => undefined}
+        player={{ ...player, name: "Maya", isPlaying: false, hand: [{ id: "unknown", isRevealed: false }] }}
+        position="north"
+        isViewer={false}
+        canReveal={false}
+        revealPending={false}
+        onReveal={() => undefined}
       />,
     );
 
-    expect(
-      (screen.getByRole("button", { name: "Select Aldi" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    expect(screen.getByRole("group", { name: "Maya's collected sets" })).toBeDefined();
+    expect(screen.getAllByRole("img", { name: "Collected card 4" })).toHaveLength(3);
+    expect(screen.getByRole("img", { name: "Hidden Maya card" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: /Reveal Maya/ })).toBeNull();
+  });
+
+  test("only the two hidden edge cards act; pending action disables both", () => {
+    const onReveal = vi.fn();
+    renderCard(
+      <PlayerSeat
+        player={{ ...player, hand: [
+          { id: "low", isRevealed: false, number: 2 },
+          { id: "middle", isRevealed: false, number: 5 },
+          { id: "high", isRevealed: false, number: 9 },
+        ] }}
+        position="south"
+        isViewer
+        canReveal
+        revealPending
+        onReveal={onReveal}
+      />,
+    );
+    expect(screen.getByRole("img", { name: "Your card 5" })).toBeDefined();
+    expect(screen.getByLabelText("Aldi's hand").style.getPropertyValue("--hand-count")).toBe("3");
+    expect(screen.queryByRole("button", { name: /Your card 5/ })).toBeNull();
+    expect((screen.getByRole("button", { name: "Reveal Aldi's lowest card" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Reveal Aldi's highest card" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test("uses the remaining hidden ends after an earlier card is revealed", () => {
+    const onReveal = vi.fn();
+    renderCard(
+      <PlayerSeat
+        player={{ ...player, hand: [
+          { id: "revealed", isRevealed: true, number: 2 },
+          { id: "lowest", isRevealed: false, number: 4 },
+          { id: "middle", isRevealed: false, number: 5 },
+          { id: "highest", isRevealed: false, number: 9 },
+        ] }}
+        position="south"
+        isViewer
+        canReveal
+        revealPending={false}
+        onReveal={onReveal}
+      />,
+    );
+    screen.getByRole("button", { name: "Reveal Aldi's lowest card" }).click();
+    screen.getByRole("button", { name: "Reveal Aldi's highest card" }).click();
+    expect(onReveal.mock.calls).toEqual([["min"], ["max"]]);
+    expect(screen.getByRole("img", { name: "Your card 2" })).toBeDefined();
   });
 });
 
@@ -298,11 +298,16 @@ describe("GameTable", () => {
       </ChakraProvider>,
     );
 
-  test("translates selected player and public-card targets to existing actions", () => {
+  test("reveals player edge cards and public cards with existing action payloads", () => {
     const onAction = vi.fn();
-    renderGame(gameState(), onAction);
+    renderGame(gameState({players: [
+      player("me", 1),
+      player("maya", 2, { isPlaying: false, hand: [
+        { id: "maya-low", isRevealed: false },
+        { id: "maya-high", isRevealed: false },
+      ] }),
+    ]}), onAction);
 
-    fireEvent.click(screen.getByRole("button", { name: "Select Maya" }));
     fireEvent.click(
       screen.getByRole("button", { name: "Reveal Maya's lowest card" }),
     );
@@ -311,12 +316,11 @@ describe("GameTable", () => {
       minMax: "min",
     });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Select hidden public card 1" }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Reveal selected public card" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Reveal Maya's highest card" }));
+    expect(onAction).toHaveBeenCalledWith("reveal-player", {
+      targetPlayerId: "maya", minMax: "max",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Reveal public card 1" }));
     expect(onAction).toHaveBeenCalledWith("reveal-public", {
       cardId: "public-1",
     });
@@ -326,23 +330,18 @@ describe("GameTable", () => {
     const onAction = vi.fn();
     renderGame(gameState(), onAction);
 
-    fireEvent.click(screen.getByRole("button", { name: "Select Aldi" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Reveal Aldi's highest card" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Reveal Aldi's last hidden card" }));
 
     expect(onAction).toHaveBeenCalledWith("reveal-player", {
       targetPlayerId: "me",
-      minMax: "max",
+      minMax: "min",
     });
   });
 
-  test("clears a selected target when the server timestamp advances", () => {
+  test("does not leave a selected target after the server timestamp advances", () => {
     const { rerender } = renderGame(gameState());
-
-    fireEvent.click(screen.getByRole("button", { name: "Select Maya" }));
     expect(
-      screen.getByRole("button", { name: "Reveal Maya's lowest card" }),
+      screen.getByRole("button", { name: "Reveal Maya's last hidden card" }),
     ).toBeDefined();
 
     rerender(
@@ -355,9 +354,8 @@ describe("GameTable", () => {
       </ChakraProvider>,
     );
 
-    expect(
-      screen.queryByRole("button", { name: "Reveal Maya's lowest card" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Select Maya" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Reveal Maya's last hidden card" })).toBeDefined();
   });
 
   test("keeps the single status message stable across timestamp-only polls", () => {
@@ -381,7 +379,6 @@ describe("GameTable", () => {
   test("tracks a confirmed reveal even when the server timestamp is unchanged", () => {
     const { rerender } = renderGame(gameState());
 
-    fireEvent.click(screen.getByRole("button", { name: "Select Maya" }));
     rerender(
       <ChakraProvider value={defaultSystem}>
         <GameTable
@@ -397,9 +394,7 @@ describe("GameTable", () => {
     expect(screen.getByLabelText("Current challenge cards").textContent).toBe(
       "7",
     );
-    expect(
-      screen.queryByRole("button", { name: "Reveal Maya's lowest card" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Select Maya" })).toBeNull();
   });
 
   test("keeps observed challenge order and clears it after settlement", async () => {

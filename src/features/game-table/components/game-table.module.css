@@ -98,29 +98,114 @@
 }
 
 .board [data-player-hand] {
-  min-height: 3.6rem;
+  min-height: 2.9rem;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  gap: 0.25rem;
-  overflow: hidden;
-}
-
-.board [data-player-seat] > button,
-.actionArea button {
-  min-height: 2.75rem;
-  padding: 0.6rem 0.9rem;
-  color: var(--nana-ink);
-  font-weight: 750;
-  background: var(--nana-card-ivory);
-  border: 2px solid var(--nana-turn-gold);
-  border-radius: 999px;
-  cursor: pointer;
-}
-
-.board [data-player-seat] > button {
   width: 100%;
-  margin-top: 0.5rem;
+}
+
+/*
+ * Keep every card at least 44px wide. Full hands overlap like a dealt fan
+ * rather than shrinking their middle cards into illegible slivers.
+ * The 317 / 486 ratio matches the source artwork.
+ */
+.handCard {
+  position: relative;
+  --card-width: clamp(44px, calc(100% / var(--hand-count)), 64px);
+  flex: 0 0 var(--card-width);
+  aspect-ratio: 317 / 486;
+  filter: drop-shadow(0 0.15rem 0.12rem rgb(0 0 0 / 50%))
+    drop-shadow(0 0.5rem 0.4rem rgb(0 0 0 / 22%));
+}
+
+.handCard + .handCard {
+  margin-inline-start: clamp(
+    -24px,
+    calc((100% - var(--hand-count) * var(--card-width)) / (var(--hand-count) - 1)),
+    0px
+  );
+}
+
+.handCard:first-child {
+  transform: rotate(-3deg) translateY(2px);
+}
+
+.handCard:last-child {
+  transform: rotate(3deg) translateY(2px);
+}
+
+.handCard:has(button) {
+  z-index: 2;
+}
+
+.handCard:has(button):hover,
+.handCard:has(button):focus-within {
+  z-index: 3;
+  filter: drop-shadow(0 0 0.25rem var(--nana-turn-gold))
+    drop-shadow(0 0.65rem 0.55rem rgb(0 0 0 / 45%));
+}
+
+.cardCue {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 2;
+  padding: 0.1rem 0 0.12rem;
+  color: var(--nana-turn-gold);
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+  background: rgb(16 47 39 / 88%);
+  border-radius: 0 0 0.6rem 0.6rem;
+  pointer-events: none;
+}
+
+.sets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.5rem;
+  margin-top: 0.45rem;
+}
+
+.setsTitle {
+  width: 100%;
+  color: var(--nana-text-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.setGroup {
+  display: flex;
+  align-items: flex-end;
+  gap: 0;
+  padding: 0.16rem;
+  background: rgb(255 244 214 / 8%);
+  border-radius: 0.45rem;
+}
+
+.setCard {
+  position: relative;
+  width: clamp(32px, 3.4vw, 38px);
+  aspect-ratio: 317 / 486;
+  filter: drop-shadow(0 0.25rem 0.2rem rgb(0 0 0 / 35%));
+}
+
+.setCard + .setCard {
+  margin-left: -0.8rem;
+}
+
+.setValue {
+  margin: 0 0.12rem 0.1rem 0.2rem;
+  color: var(--nana-text);
+  font-size: 0.75rem;
+  font-weight: 800;
+  white-space: nowrap;
 }
 
 .board button:disabled {
@@ -252,36 +337,6 @@
   border-radius: 0.75rem;
 }
 
-.actionArea {
-  grid-area: center;
-  align-self: end;
-  justify-self: center;
-  position: relative;
-  z-index: 2;
-  min-height: 4.6rem;
-  display: grid;
-  place-items: center;
-}
-
-.actionArea section {
-  padding: 0.75rem;
-  color: var(--nana-on-card);
-  text-align: center;
-  background: var(--nana-card-ivory);
-  border-radius: 1rem;
-  box-shadow: 0 0.65rem 1.6rem rgb(0 0 0 / 22%);
-}
-
-.actionArea p {
-  margin: 0 0 0.5rem;
-  font-weight: 750;
-}
-
-.actionArea section > div {
-  display: flex;
-  gap: 0.6rem;
-}
-
 .waiting {
   grid-area: south;
   justify-self: center;
@@ -352,10 +407,6 @@
     background: linear-gradient(transparent, var(--nana-night-felt) 18%);
   }
 
-  .viewerDock .actionArea {
-    min-height: 0;
-  }
-
   .viewerDock [data-player-seat][data-viewer] {
     width: 100%;
     max-width: none;
@@ -364,16 +415,16 @@
 
   .board [data-player-hand] {
     justify-content: flex-start;
-    overflow-x: auto;
-  }
-
-  .actionArea {
-    min-height: 4rem;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .center > section:first-child {
+    transform: none;
+  }
+
+  .handCard:first-child,
+  .handCard:last-child {
     transform: none;
   }
 
