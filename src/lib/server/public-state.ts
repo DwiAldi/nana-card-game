@@ -6,6 +6,7 @@ import type {
   ServerState,
 } from "@/types";
 import { isConnected } from "./lobby-state";
+import { toPublicHistory } from "./game-history";
 
 /**
  * Public-state serialization.
@@ -87,6 +88,7 @@ export function toPublicState(
     gameSubStage: state.gameSubStage ?? null,
     timestamp: state.timestamp,
     viewerId,
+    ...(state.history === undefined ? {} : { history: toPublicHistory(state.history) }),
     players: state.players.map((player) =>
       toPublicPlayer(player, viewerId, state.gameStage === "stage:lobby", now)),
     publicCards: (state.publicCards ?? []).map((card) => toPublicCard(card)),

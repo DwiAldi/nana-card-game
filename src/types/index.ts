@@ -1,3 +1,5 @@
+import type { GameHistory } from "./game-events";
+
 export type GameStagePrefix = `stage:${string}`;
 export type SubStagePrefix = `sub:${string}`;
 
@@ -107,4 +109,3 @@ export interface Message {
   timestamp: number;
   content: string;
 }
-import type { GameHistory } from "./game-events";

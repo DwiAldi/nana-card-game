@@ -57,3 +57,18 @@ test("public history copies only public fields and never aliases stored data", (
   if (stored.type !== "set-collected") throw new Error("Wrong stored event");
   expect(stored.cardIds).toHaveLength(3);
 });
+
+test("rejects oversized windows, sequence gaps, and malformed collection payloads", () => {
+  const history = createGameHistory();
+  appendGameEvent(history, { type: "turn-changed", playerId: player }, 100);
+  appendGameEvent(history, { type: "reveal", actorPlayerId: player, cardId: card, number: 7 }, 100);
+  const invalid = [
+    { ...history, events: [...history.events].reverse() },
+    { ...history, turn: 2 },
+    { ...history, sequence: 101, events: Array.from({ length: 101 }, (_, i) => ({ ...history.events[0], sequence: i + 1 })) },
+    { ...history, events: [history.events[0], { ...history.events[1], number: 0 }] },
+    { ...history, events: [history.events[0], { ...history.events[1], targetPlayerId: "cc".repeat(16) }] },
+    { sequence: 1, turn: 1, events: [{ sequence: 1, turn: 1, timestamp: 100, type: "set-collected", actorPlayerId: player, number: 7, cardIds: [card, card, card] }] },
+  ];
+  for (const value of invalid) expect(normalizeGameHistory(value, members)).toBeNull();
+});

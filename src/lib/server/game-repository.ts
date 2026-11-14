@@ -11,6 +11,7 @@ import {
 import { ForbiddenError, NotFoundError, storageFailure } from "./errors";
 import { LOBBY_HEARTBEAT_MS } from "./lobby-state";
 import { CARD_ID_PATTERN, PLAYER_ID_PATTERN, ROOM_ID_PATTERN } from "./validation";
+import { normalizeGameHistory } from "./game-history";
 
 /**
  * Atomic game store.
@@ -300,6 +301,7 @@ export function normalizeGameState(value: unknown): ServerState | null {
       "cardDeck",
       "publicCards",
       "messages",
+      "history",
     ])
   ) {
     return null;
@@ -307,6 +309,9 @@ export function normalizeGameState(value: unknown): ServerState | null {
   if (!Array.isArray(value.players) || !Array.isArray(value.messages)) return null;
   const players = value.players.map(normalizePlayer);
   const messages = value.messages.map(normalizeMessage);
+  const history = value.history === undefined ? undefined : normalizeGameHistory(
+    value.history, new Set(players.filter(player => player !== null).map(player => player.id)),
+  );
   const cardDeck = value.cardDeck === undefined ? undefined : normalizeCards(value.cardDeck, false);
   const publicCards = value.publicCards === undefined
     ? undefined
@@ -326,7 +331,8 @@ export function normalizeGameState(value: unknown): ServerState | null {
     players.every((player) => player !== null) &&
     messages.every((message) => message !== null) &&
     cardDeck !== null &&
-    publicCards !== null
+    publicCards !== null &&
+    history !== null
   ) {
     return {
       gameId: value.gameId,
@@ -337,6 +343,7 @@ export function normalizeGameState(value: unknown): ServerState | null {
       ...(cardDeck === undefined ? {} : { cardDeck }),
       ...(publicCards === undefined ? {} : { publicCards }),
       messages: messages as Message[],
+      ...(history === undefined ? {} : { history }),
     };
   }
   return null;

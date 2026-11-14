@@ -11,6 +11,8 @@ import {
 import { ApiError, storageFailureMessage } from "@/lib/server/errors";
 import { ROOM_ID_PATTERN } from "@/lib/server/validation";
 import type { ServerState } from "@/types";
+import { appendGameEvent, createGameHistory, MAX_GAME_EVENTS } from "../game-history";
+import { toPublicState } from "../public-state";
 
 /**
  * Redis integration tests.
@@ -410,6 +412,10 @@ describeWithRedis("redis game repository", () => {
     expect(revealedCards(afterReveals)).toHaveLength(3);
     expect(revealedCards(afterReveals).every((card) => card.number === 1)).toBe(true);
     expect(afterReveals?.gameSubStage).toBe("sub:settling");
+    const revealEvents = afterReveals?.history?.events.filter(event => event.type === "reveal");
+    expect(revealEvents).toHaveLength(3);
+    expect(new Set(revealEvents?.map(event => event.cardId)).size).toBe(3);
+    expect(afterReveals?.history?.events.map(event => event.sequence)).toEqual([1, 2, 3, 4, 5]);
 
     // Three polls race to settle the round.
     const settleAt = T0 + SETTLE_DELAY_MS + 1;
@@ -434,6 +440,76 @@ describeWithRedis("redis game repository", () => {
     expect(afterSettlement?.gameSubStage).toBe("sub:playing");
     // The round was concealed again after the settlement.
     expect(revealedCards(afterSettlement)).toHaveLength(0);
+    expect(afterSettlement?.history?.events.map(event => event.type)).toEqual([
+      "deal", "turn-changed", "reveal", "reveal", "reveal", "set-collected", "turn-changed",
+    ]);
+    expect(afterSettlement?.history?.sequence).toBe(7);
+    expect(afterSettlement?.history?.turn).toBe(2);
+    for (const state of settled) expect(state?.history).toEqual(afterSettlement?.history);
+    if (!afterSettlement) throw new Error("Missing persisted room");
+    const hostView = toPublicState(afterSettlement, HOST_ID);
+    const guestView = toPublicState(afterSettlement, GUEST_ID);
+    const reconnected = await repository.readGame(roomId);
+    if (!reconnected) throw new Error("Missing reconnected snapshot");
+    expect(hostView.history).toEqual(guestView.history);
+    expect(toPublicState(reconnected, HOST_ID).history).toEqual(hostView.history);
+    expect(await ttlOf(roomId)).toBeGreaterThan(0);
+  });
+
+  it("preserves a capped history across storage and rejects corrupt event data", async () => {
+    const created = await repository.createGame({ hostPlayerId: HOST_ID, hostName: "Host" });
+    expect(created.history).toBeUndefined();
+    const updated = await repository.updateGame(created.gameId, state => {
+      state.history = createGameHistory();
+      for (let i = 0; i < MAX_GAME_EVENTS + 9; i++) {
+        appendGameEvent(state.history, { type: "turn-changed", playerId: HOST_ID }, T0);
+      }
+      return state;
+    });
+    const read = await repository.readGame(created.gameId);
+    expect(read?.history).toEqual(updated.history);
+    expect(read?.history?.events).toHaveLength(MAX_GAME_EVENTS);
+    expect(read?.history?.events[0].sequence).toBe(10);
+    expect(read?.history?.sequence).toBe(109);
+    const before = await admin.get(gameKey(created.gameId));
+    await expect(repository.updateGame(created.gameId, state => {
+      state.history!.events[0].sequence = 500;
+      return state;
+    })).rejects.toThrow();
+    expect(await admin.get(gameKey(created.gameId))).toBe(before);
+    const corrupted = JSON.parse(before!);
+    corrupted.history.events[0].secret = "must not deserialize";
+    await admin.set(gameKey(created.gameId), JSON.stringify(corrupted));
+    await expectStorageFailure(repository.readGame(created.gameId));
+  });
+
+  it("discards an aborted reveal event when its transaction retries a changed target", async () => {
+    const created = await repository.createGame({ hostPlayerId: HOST_ID, hostName: "Host" });
+    const roomId = created.gameId;
+    await repository.updateGame(roomId, state => applyGameAction(state, { type: "join", name: "Guest" }, GUEST_ID, T0));
+    await repository.updateGame(roomId, state => applyGameAction(state, { type: "ready", isReady: true }, GUEST_ID, T0));
+    const started = await repository.updateGame(roomId, state => applyGameAction(state, { type: "start" }, HOST_ID, T0, deterministicDeps));
+    const selectedCardId = started.players[0].hand[0].id;
+    let release!: () => void;
+    let captured!: () => void;
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    const ready = new Promise<void>(resolve => { captured = resolve; });
+    let attempts = 0;
+    const stale = repository.updateGame(roomId, async state => {
+      const next = applyGameAction(state, { type: "reveal-player", targetPlayerId: HOST_ID, minMax: "min", selectedCardId }, HOST_ID, T0);
+      if (++attempts === 1) { captured(); await barrier; }
+      return next;
+    });
+    const rejected = expect(stale).rejects.toThrow(ConflictError);
+    await ready;
+    try {
+      await repository.updateGame(roomId, state => applyGameAction(state, { type: "reveal-player", targetPlayerId: HOST_ID, minMax: "min", selectedCardId }, HOST_ID, T0));
+    } finally { release(); }
+    await rejected;
+    const after = await repository.readGame(roomId);
+    expect(after?.history?.events.map(event => event.type)).toEqual(["deal", "turn-changed", "reveal"]);
+    expect(after?.history?.sequence).toBe(3);
+    expect(revealedCards(after)).toHaveLength(1);
   });
 
   it("rejects a transition that is not allowed and leaves the room untouched", async () => {
