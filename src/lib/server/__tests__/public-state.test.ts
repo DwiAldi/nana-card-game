@@ -92,6 +92,20 @@ const fixtureState = (): ServerState => ({
 /** Every hidden number in the fixture, including the hidden public slot. */
 const HIDDEN_VALUES = [2, 5, 7, 11, 12];
 
+describe("lobby projection", () => {
+  it("sends ready and derived connection booleans without a presence timestamp", () => {
+    const state = createGameState("roomabc123", P1, "Host", NOW);
+    state.players.push({
+      id: P2, name: "Guest", seat: 2, hand: [], collection: [],
+      isReady: true, lastSeenAt: NOW,
+    });
+    const fresh = toPublicState(state, P1, NOW + 14999);
+    expect(fresh.players[1]).toMatchObject({ isReady: true, isConnected: true });
+    expect(toPublicState(state, P1, NOW + 15000).players[1].isConnected).toBe(false);
+    expect(JSON.stringify(fresh)).not.toContain("lastSeenAt");
+  });
+});
+
 /** The hidden numbers each player holds in the fixture. */
 const HIDDEN_VALUES_BY_PLAYER: Record<string, number[]> = {
   [P1]: [5, 7],
@@ -313,6 +327,8 @@ describe("toPublicState", () => {
     let state = createGameState("roomabc123", P1, "Host", NOW);
     state = applyGameAction(state, { type: "join", name: "Two" }, P2, NOW);
     state = applyGameAction(state, { type: "join", name: "Three" }, P3, NOW);
+    state = applyGameAction(state, { type: "ready", isReady: true }, P2, NOW);
+    state = applyGameAction(state, { type: "ready", isReady: true }, P3, NOW);
     state = applyGameAction(state, { type: "start" }, P1, NOW);
     const publicState = toPublicState(state, P2);
     for (const player of publicState.players) {
@@ -339,6 +355,8 @@ describe("toPublicState", () => {
     let state = createGameState("roomabc123", P1, "Host", NOW);
     state = applyGameAction(state, { type: "join", name: "Two" }, P2, NOW);
     state = applyGameAction(state, { type: "join", name: "Three" }, P3, NOW);
+    state = applyGameAction(state, { type: "ready", isReady: true }, P2, NOW);
+    state = applyGameAction(state, { type: "ready", isReady: true }, P3, NOW);
     state = applyGameAction(state, { type: "start" }, P1, NOW);
 
     const asOwner = toPublicState(state, P2);

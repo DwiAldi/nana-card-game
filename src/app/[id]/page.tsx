@@ -11,12 +11,16 @@ import { toaster } from "@/components/ui/toaster";
 import { gameApi, GameApiError } from "@/lib/client-api";
 import type { MinMax } from "@/lib/game-helper";
 import type { MultiplayerAction, PublicGameState } from "@/types";
+import { RoomLobby } from "@/features/lobby/RoomLobby";
 
 const GameRoomPage = () => {
   const router = useRouter();
   const { id } = useParams<{ id: string }>();
   const [serverState, setServerState] = useState<PublicGameState>();
   const [actionPending, setActionPending] = useState(false);
+  const [pollError, setPollError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [terminalError, setTerminalError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -27,21 +31,20 @@ const GameRoomPage = () => {
         const state = await gameApi.poll(id);
         if (!active) return;
         setServerState(state);
+        setPollError("");
         timer = setTimeout(poll, 1000);
       } catch (error) {
         if (!active) return;
+        if (error instanceof GameApiError && [401, 403, 404].includes(error.status)) {
+          setTerminalError(error.message);
+          return;
+        }
+        setPollError("Connection interrupted. Retrying room updates…");
         if (error instanceof GameApiError && error.status === 429) {
           timer = setTimeout(poll, Math.max(1, error.retryAfterSeconds ?? 1) * 1000);
           return;
         }
-        toaster.create({
-          title: "Unable to load the room",
-          description: error instanceof Error ? error.message : "The request failed",
-          type: "error",
-          duration: 6000,
-          closable: true,
-        });
-        router.push("/");
+        timer = setTimeout(poll, 3000);
       }
     };
 
@@ -50,15 +53,18 @@ const GameRoomPage = () => {
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, [id, router]);
+  }, [id]);
 
   const act = useCallback(async (action: MultiplayerAction, data?: unknown) => {
-    if (actionPending) return;
+    if (actionPending || pollError || terminalError) return;
     setActionPending(true);
+    setActionError("");
     try {
       const payload = (data ?? {}) as Record<string, string>;
       const next = action === "start"
         ? await gameApi.start(id)
+        : action === "ready"
+          ? await gameApi.ready(id, (data as { isReady: boolean }).isReady)
         : action === "reveal-public"
           ? await gameApi.revealPublic(id, payload.cardId)
           : action === "reveal-player"
@@ -66,24 +72,35 @@ const GameRoomPage = () => {
             : await gameApi.chat(id, payload.message);
       setServerState(next);
     } catch (error) {
-      toaster.create({
-        title: "Action failed",
-        description: error instanceof Error ? error.message : "The request failed",
-        type: "error",
-        duration: 3000,
-        closable: true,
-      });
+      const message = error instanceof Error ? error.message : "The request failed";
+      if (serverState?.gameStage === "stage:lobby") setActionError(message);
+      else toaster.create({ title: "Action failed", description: message, type: "error",
+        duration: 3000, closable: true });
     } finally {
       setActionPending(false);
     }
-  }, [actionPending, id]);
+  }, [actionPending, id, pollError, terminalError, serverState?.gameStage]);
 
   return (
     <>
-      {serverState && (
+      {terminalError ? (
+        <main style={{ minHeight: "100dvh", display: "grid", placeContent: "center", padding: "1rem", textAlign: "center" }}>
+          <h1>Room unavailable</h1>
+          <p>{terminalError}</p>
+          <button type="button" onClick={() => router.push("/")}>Back home</button>
+        </main>
+      ) : serverState?.gameStage === "stage:lobby" ? (
+        <RoomLobby state={serverState} onReady={(isReady) => void act("ready", { isReady })}
+          onStart={() => void act("start")} actionPending={actionPending}
+          connectionError={pollError} actionError={actionError} />
+      ) : serverState ? (
         <GameMain serverState={serverState} act={act} actionPending={actionPending} />
+      ) : (
+        <main style={{ minHeight: "100dvh", display: "grid", placeContent: "center" }} role="status">
+          {pollError || "Loading room…"}
+        </main>
       )}
-      <Box
+      {serverState && serverState.gameStage !== "stage:lobby" && !terminalError && <Box
         as="nav"
         aria-label="Game controls"
         position="fixed"
@@ -99,7 +116,7 @@ const GameRoomPage = () => {
         <FullScreenButton />
         <VolumeButton />
         <GameRuleButton />
-      </Box>
+      </Box>}
     </>
   );
 };

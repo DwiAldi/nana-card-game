@@ -5,6 +5,7 @@ import type {
   PublicPlayer,
   ServerState,
 } from "@/types";
+import { isConnected } from "./lobby-state";
 
 /**
  * Public-state serialization.
@@ -57,12 +58,16 @@ function toCollectedCard(card: Card): PublicCard {
 function toPublicPlayer(
   player: ServerState["players"][number],
   viewerId: string,
+  inLobby: boolean,
+  now: number,
 ): PublicPlayer {
   const isViewer = player.id === viewerId;
   return {
     id: player.id,
     name: player.name,
     seat: player.seat,
+    isReady: player.isReady === true,
+    isConnected: inLobby ? isConnected(player, now) : true,
     isHost: player.isHost === true,
     isWinner: player.isWinner === true,
     isPlaying: player.isPlaying === true,
@@ -74,6 +79,7 @@ function toPublicPlayer(
 export function toPublicState(
   state: ServerState,
   viewerId: string,
+  now: number = Date.now(),
 ): PublicGameState {
   return {
     gameId: state.gameId,
@@ -81,7 +87,8 @@ export function toPublicState(
     gameSubStage: state.gameSubStage ?? null,
     timestamp: state.timestamp,
     viewerId,
-    players: state.players.map((player) => toPublicPlayer(player, viewerId)),
+    players: state.players.map((player) =>
+      toPublicPlayer(player, viewerId, state.gameStage === "stage:lobby", now)),
     publicCards: (state.publicCards ?? []).map((card) => toPublicCard(card)),
     messages: state.messages.map((message) => ({
       playerName: message.playerName,

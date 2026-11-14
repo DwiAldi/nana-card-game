@@ -79,6 +79,8 @@ const lobbyState = (ids: string[] = [P1]): ServerState => ({
     name: `Player ${index + 1}`,
     seat: index + 1,
     isHost: index === 0,
+    isReady: index !== 0,
+    lastSeenAt: NOW,
     isPlaying: false,
     isWinner: false,
     hand: [],
@@ -159,10 +161,11 @@ describe("join", () => {
     expect(next.gameStage).toBe("stage:lobby");
   });
 
-  it("returns an unchanged state when the member joins again", () => {
+  it("preserves identity and readiness when a member joins again while refreshing presence", () => {
     const state = lobbyState([P1, P2]);
     const next = applyGameAction(state, { type: "join", name: "Ignored" }, P1, NOW + 10);
-    expectUnchanged(state, next);
+    expect(next.players[0]).toMatchObject({ name: "Player 1", isReady: false, lastSeenAt: NOW + 10 });
+    expect(state.players[0].lastSeenAt).toBe(NOW);
   });
 
   it("rejects a join once the game has started", () => {
@@ -189,11 +192,46 @@ describe("join", () => {
   });
 });
 
+describe("ready", () => {
+  it("lets only a guest update their own ready state in the lobby", () => {
+    const state = lobbyState([P1, P2, P3]);
+    const next = applyGameAction(state, { type: "ready", isReady: true }, P2, NOW + 5);
+    expect(next.players[1]).toMatchObject({ isReady: true, lastSeenAt: NOW + 5 });
+    expect(next.players[2].isReady).toBe(true);
+    expect(state.players[1].isReady).toBe(true);
+    expectInputUnchanged(state, () =>
+      applyGameAction(state, { type: "ready", isReady: true }, P1, NOW), ForbiddenError);
+    expectInputUnchanged(state, () =>
+      applyGameAction(state, { type: "ready", isReady: true }, STRANGER, NOW), ForbiddenError);
+  });
+
+  it("rejects ready after the match starts", () => {
+    const state = inGameState();
+    expectInputUnchanged(state, () =>
+      applyGameAction(state, { type: "ready", isReady: true }, P2, NOW), ConflictError);
+  });
+});
+
+describe("start readiness gate", () => {
+  it("rejects an unready or disconnected guest without dealing", () => {
+    const state = lobbyState([P1, P2]);
+    state.players[1].lastSeenAt = NOW;
+    state.players[1].isReady = false;
+    expectInputUnchanged(state, () =>
+      applyGameAction(state, { type: "start" }, P1, NOW), /ready up/);
+    state.players[1].isReady = true;
+    expectInputUnchanged(state, () =>
+      applyGameAction(state, { type: "start" }, P1, NOW + 15000), /disconnected/);
+  });
+});
+
 describe("start", () => {
   const startedThreePlayer = (() => {
     let state = lobbyState([P1]);
     state = applyGameAction(state, { type: "join", name: "Two" }, P2, NOW, sequentialDeps);
     state = applyGameAction(state, { type: "join", name: "Three" }, P3, NOW, sequentialDeps);
+    state = applyGameAction(state, { type: "ready", isReady: true }, P2, NOW, sequentialDeps);
+    state = applyGameAction(state, { type: "ready", isReady: true }, P3, NOW, sequentialDeps);
     return applyGameAction(state, { type: "start" }, P1, NOW, sequentialDeps);
   })();
 
@@ -240,6 +278,7 @@ describe("start", () => {
     // Two players: numbers 1..10 only, 10 hand cards + 10 public cards.
     let twoState = lobbyState([P1]);
     twoState = applyGameAction(twoState, { type: "join", name: "Two" }, P2, NOW);
+    twoState = applyGameAction(twoState, { type: "ready", isReady: true }, P2, NOW);
     const startedTwo = applyGameAction(twoState, { type: "start" }, P1, NOW);
     expect(startedTwo.players.map((p) => p.hand.length)).toEqual([10, 10]);
     expect(startedTwo.publicCards).toHaveLength(10);
@@ -253,6 +292,7 @@ describe("start", () => {
     let sixState = lobbyState([P1]);
     for (const id of [P2, P3, "4".repeat(16), "5".repeat(16), "6".repeat(16)]) {
       sixState = applyGameAction(sixState, { type: "join", name: `P${id[0]}` }, id, NOW);
+      sixState = applyGameAction(sixState, { type: "ready", isReady: true }, id, NOW);
     }
     const startedSix = applyGameAction(sixState, { type: "start" }, P1, NOW);
     expect(startedSix.players.map((p) => p.hand.length)).toEqual([5, 5, 5, 5, 5, 5]);

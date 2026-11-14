@@ -14,6 +14,7 @@ import {
 } from "@/lib/game-helper";
 import { GAME_RULES } from "@/lib/rules";
 import { ApiError, BadRequestError, ForbiddenError } from "./errors";
+import { startBlocker } from "./lobby-state";
 
 /**
  * Authorized game transitions.
@@ -44,6 +45,7 @@ export class ConflictError extends ApiError {
 
 export type GameAction =
   | { type: "join"; name: string }
+  | { type: "ready"; isReady: boolean }
   | { type: "start" }
   | { type: "reveal-public"; cardId: string }
   | {
@@ -101,6 +103,8 @@ export function createGameState(
         name: hostName,
         seat: 1,
         isHost: true,
+        isReady: false,
+        lastSeenAt: now,
         isPlaying: false,
         isWinner: false,
         hand: [],
@@ -171,7 +175,9 @@ export function applyGameAction(
       // Already a member: joining again is a no-op. Deliberate hardening
       // divergence from the legacy route, which rejected a full room before
       // this membership check, locking a member out of their own room.
-      return structuredClone(state);
+      const next = structuredClone(state);
+      next.players.find((player) => player.id === playerId)!.lastSeenAt = now;
+      return next;
     }
     if (state.players.length >= MAX_PLAYERS) {
       throw new ConflictError("The room is full");
@@ -182,6 +188,8 @@ export function applyGameAction(
       name: action.name,
       seat: next.players.length + 1,
       isHost: false,
+      isReady: false,
+      lastSeenAt: now,
       isPlaying: false,
       isWinner: false,
       hand: [],
@@ -197,6 +205,16 @@ export function applyGameAction(
   const next = structuredClone(state);
 
   switch (action.type) {
+    case "ready": {
+      if (next.gameStage !== "stage:lobby") {
+        throw new ConflictError("The game has already started");
+      }
+      if (member.isHost) throw new ForbiddenError("The host starts the game instead of readying up");
+      const guest = next.players.find((player) => player.id === playerId)!;
+      guest.isReady = action.isReady;
+      guest.lastSeenAt = now;
+      return next;
+    }
     case "start": {
       if (!member.isHost) {
         throw new ForbiddenError("Only the host can start the game");
@@ -215,6 +233,9 @@ export function applyGameAction(
       if (!rule) {
         throw new ConflictError("Unsupported player count");
       }
+      const blocker = startBlocker(next, now);
+      if (blocker) throw new ConflictError(blocker);
+      next.players.find((player) => player.id === playerId)!.lastSeenAt = now;
       const deck = buildDeck(rule, deps);
       const handNumber = rule.handNumber;
       next.players = next.players.map((player, index) => ({

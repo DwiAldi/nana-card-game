@@ -30,7 +30,6 @@ export default function GameMain({
   const playingPlayer = serverState.players.find((p) => p.isPlaying);
   const isMePlaying = playingPlayer?.id === playerId;
   const gameOver = serverState.gameStage === "stage:game-over";
-  const viewer = serverState.players.find((player) => player.id === playerId);
 
   const announceCurrentPlayer = useEffectEvent(() => {
     if (isMePlaying) {
@@ -89,16 +88,6 @@ export default function GameMain({
         >
           Invite
         </Button>
-        {serverState.gameStage === "stage:lobby" && viewer?.isHost && (
-          <Button
-            size="xs"
-            colorPalette="green"
-            onClick={() => act("start")}
-            disabled={actionPending}
-          >
-            Start game
-          </Button>
-        )}
       </Flex>
 
       <GameTable

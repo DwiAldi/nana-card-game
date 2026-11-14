@@ -367,6 +367,9 @@ describeWithRedis("redis game repository", () => {
       ),
     );
     await repository.updateGame(roomId, (state) =>
+      applyGameAction(state, { type: "ready", isReady: true }, GUEST_ID, T0, deterministicDeps),
+    );
+    await repository.updateGame(roomId, (state) =>
       applyGameAction(state, { type: "start" }, HOST_ID, T0, deterministicDeps),
     );
 

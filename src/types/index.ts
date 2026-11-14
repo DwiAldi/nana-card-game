@@ -16,6 +16,9 @@ export interface Player {
   id: string;
   name: string;
   seat: number;
+  /** Lobby-only server state. Older persisted rooms may omit these fields. */
+  isReady?: boolean;
+  lastSeenAt?: number;
   isHost?: boolean;
   isWinner?: boolean;
   isPlaying?: boolean;
@@ -57,6 +60,8 @@ export interface PublicPlayer {
   id: string;
   name: string;
   seat: number;
+  isReady: boolean;
+  isConnected: boolean;
   isHost: boolean;
   isWinner: boolean;
   isPlaying: boolean;
@@ -83,6 +88,7 @@ export interface PublicGameState {
 
 export type MultiplayerAction =
   | "start"
+  | "ready"
   | "reveal-public"
   | "reveal-player"
   | "chat";

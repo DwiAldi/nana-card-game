@@ -119,6 +119,39 @@ async function authenticated(store: SessionStore, playerId: string) {
 }
 
 describe("secure game API", () => {
+  it("authenticates readiness and returns confirmed lobby state without presence timestamps", async () => {
+    const { api, repository, sessions } = await fixture();
+    repository.state = createGameState(ROOM, P1, "Host", 1000);
+    repository.state.players.push({ id: P2, name: "Guest", seat: 2, hand: [], collection: [],
+      isReady: false, lastSeenAt: 1000 });
+    const guestCookie = await authenticated(sessions, P2);
+    const hostCookie = await authenticated(sessions, P1);
+    expect((await api.action(post({ action: "ready", roomId: ROOM, isReady: true }))).status).toBe(401);
+    expect((await api.action(post({ action: "ready", roomId: ROOM, isReady: true },
+      { cookie: hostCookie }))).status).toBe(403);
+    const response = await api.action(post({ action: "ready", roomId: ROOM, isReady: true },
+      { cookie: guestCookie }));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.players[1]).toMatchObject({ isReady: true, isConnected: true });
+    expect(JSON.stringify(body)).not.toContain("lastSeenAt");
+  });
+
+  it("prevents starting until the guest readies, then deals only on host confirmation", async () => {
+    const { api, repository, sessions } = await fixture();
+    repository.state = createGameState(ROOM, P1, "Host", 1000);
+    repository.state.players.push({ id: P2, name: "Guest", seat: 2, hand: [], collection: [],
+      isReady: false, lastSeenAt: 1000 });
+    const host = await authenticated(sessions, P1);
+    const guest = await authenticated(sessions, P2);
+    expect((await api.action(post({ action: "start", roomId: ROOM }, { cookie: host }))).status).toBe(409);
+    expect(repository.state.cardDeck).toEqual([]);
+    expect((await api.action(post({ action: "ready", roomId: ROOM, isReady: true }, { cookie: guest }))).status).toBe(200);
+    const started = await api.action(post({ action: "start", roomId: ROOM }, { cookie: host }));
+    expect(started.status).toBe(200);
+    expect((await started.json()).gameStage).toBe("stage:in-game");
+    expect((await api.action(post({ action: "ready", roomId: ROOM, isReady: false }, { cookie: guest }))).status).toBe(409);
+  });
   it("rejects malformed JSON, wrong content type, unknown actions, and oversized bodies", async () => {
     const { api } = await fixture();
     const malformed = await api.action(post("{"));

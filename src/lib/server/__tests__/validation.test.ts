@@ -78,6 +78,16 @@ const originRequest = (
 };
 
 describe("action parsing", () => {
+  it("accepts only an authenticated caller's desired ready boolean", () => {
+    expect(parseActionInput({ action: "ready", roomId: "m3xk9p2f", isReady: true }))
+      .toEqual({ action: "ready", roomId: "m3xk9p2f", isReady: true });
+    expect(() => parseActionInput({ action: "ready", roomId: "m3xk9p2f", isReady: "true" }))
+      .toThrow(BadRequestError);
+    expect(() => parseActionInput({ action: "ready", roomId: "m3xk9p2f", isReady: false, playerId: "x" }))
+      .toThrow(BadRequestError);
+    expect(() => parseActionInput({ action: "ready", roomId: "m3xk9p2f", isReady: true, lastSeenAt: 5 }))
+      .toThrow(BadRequestError);
+  });
   it("parses a host action with only a player name", () => {
     expect(parseActionInput({ action: "host", name: "Aldi" })).toEqual({
       action: "host",

@@ -8,7 +8,7 @@ describe("utility control labels", () => {
     expect(source("src/components/GameRuleButton.tsx")).toContain(
       'aria-label="Open game rules"',
     );
-    expect(source("src/app/page.tsx")).toContain(
+    expect(source("src/features/home/HomeScreen.tsx")).toContain(
       'aria-label="Open NANA source code on GitHub"',
     );
   });

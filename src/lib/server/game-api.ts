@@ -95,7 +95,7 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
             hostPlayerId: session.playerId,
             hostName: input.name,
           });
-          return jsonWithHeaders(toPublicState(state, session.playerId), 200, {
+          return jsonWithHeaders(toPublicState(state, session.playerId, now()), 200, {
             "set-cookie": sessionCookie(deps.config, session.token),
           });
         } catch (error: unknown) {
@@ -121,7 +121,7 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
           const state = await deps.repository.updateGame(input.roomId, (current) =>
             applyGameAction(current, { type: "join", name: input.name }, session.playerId, now()),
           );
-          return jsonWithHeaders(toPublicState(state, session.playerId), 200, {
+          return jsonWithHeaders(toPublicState(state, session.playerId, now()), 200, {
             "set-cookie": sessionCookie(deps.config, session.token),
           });
         } catch (error: unknown) {
@@ -151,7 +151,7 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
         }
         return applyGameAction(current, actionForAttempt, session.playerId, now());
       });
-      return jsonNoStore(toPublicState(state, session.playerId));
+      return jsonNoStore(toPublicState(state, session.playerId, now()));
     } catch (error: unknown) {
       return toErrorResponse(error);
     }
@@ -169,7 +169,7 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
       if (pollLimit) return pollLimit;
       const state = await deps.repository.pollGame(roomId, session.playerId, now());
       if (!state) throw new NotFoundError("Game not found");
-      return jsonNoStore(toPublicState(state, session.playerId));
+      return jsonNoStore(toPublicState(state, session.playerId, now()));
     } catch (error: unknown) {
       return toErrorResponse(error);
     }
@@ -182,6 +182,8 @@ function toEngineAction(input: Exclude<ActionRequest, { action: "host" | "join" 
   switch (input.action) {
     case "start":
       return { type: "start" };
+    case "ready":
+      return { type: "ready", isReady: input.isReady };
     case "reveal-public":
       return { type: "reveal-public", cardId: input.cardId };
     case "reveal-player":

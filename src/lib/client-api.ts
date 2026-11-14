@@ -50,6 +50,7 @@ export const gameApi = {
   host: (name: string) => action({ action: "host", name }),
   join: (roomId: string, name: string) => action({ action: "join", roomId, name }),
   start: (roomId: string) => action({ action: "start", roomId }),
+  ready: (roomId: string, isReady: boolean) => action({ action: "ready", roomId, isReady }),
   revealPublic: (roomId: string, cardId: string) =>
     action({ action: "reveal-public", roomId, cardId }),
   revealPlayer: (roomId: string, targetPlayerId: string, minMax: MinMax) =>

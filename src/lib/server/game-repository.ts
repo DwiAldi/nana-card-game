@@ -9,6 +9,7 @@ import {
   settleIfOverdue,
 } from "./game-engine";
 import { ForbiddenError, NotFoundError, storageFailure } from "./errors";
+import { LOBBY_HEARTBEAT_MS } from "./lobby-state";
 import { CARD_ID_PATTERN, PLAYER_ID_PATTERN, ROOM_ID_PATTERN } from "./validation";
 
 /**
@@ -218,6 +219,8 @@ function normalizePlayer(value: unknown): Player | null {
       "name",
       "seat",
       "isHost",
+      "isReady",
+      "lastSeenAt",
       "isWinner",
       "isPlaying",
       "hand",
@@ -237,6 +240,9 @@ function normalizePlayer(value: unknown): Player | null {
     Number.isSafeInteger(value.seat) &&
     Number(value.seat) >= 1 &&
     (value.isHost === undefined || typeof value.isHost === "boolean") &&
+    (value.isReady === undefined || typeof value.isReady === "boolean") &&
+    (value.lastSeenAt === undefined ||
+      (Number.isSafeInteger(value.lastSeenAt) && Number(value.lastSeenAt) >= 0)) &&
     (value.isWinner === undefined || typeof value.isWinner === "boolean") &&
     (value.isPlaying === undefined || typeof value.isPlaying === "boolean") &&
     hand &&
@@ -247,6 +253,8 @@ function normalizePlayer(value: unknown): Player | null {
       name: value.name,
       seat: Number(value.seat),
       ...(value.isHost === undefined ? {} : { isHost: value.isHost }),
+      ...(value.isReady === undefined ? {} : { isReady: value.isReady }),
+      ...(value.lastSeenAt === undefined ? {} : { lastSeenAt: Number(value.lastSeenAt) }),
       ...(value.isWinner === undefined ? {} : { isWinner: value.isWinner }),
       ...(value.isPlaying === undefined ? {} : { isPlaying: value.isPlaying }),
       hand,
@@ -279,7 +287,8 @@ function normalizeMessage(value: unknown): Message | null {
   return null;
 }
 
-function normalizeGameState(value: unknown): ServerState | null {
+/** Whitelists persisted room records, including older rooms without lobby presence. */
+export function normalizeGameState(value: unknown): ServerState | null {
   if (
     !isPlainRecord(value) ||
     !hasOnlyKeys(value, [
@@ -492,6 +501,20 @@ export class RedisGameRepository implements GameRepository {
     if (!state) return null;
     if (!state.players.some((player) => player.id === playerId)) {
       throw new ForbiddenError("You are not in this game");
+    }
+    if (state.gameStage === "stage:lobby") {
+      const viewer = state.players.find((player) => player.id === playerId)!;
+      if (viewer.lastSeenAt !== undefined && now >= viewer.lastSeenAt &&
+          now - viewer.lastSeenAt < LOBBY_HEARTBEAT_MS) return state;
+      return this.updateGame(roomId, (current) => {
+        if (current.gameStage !== "stage:lobby") return current;
+        const member = current.players.find((player) => player.id === playerId);
+        if (!member) throw new ForbiddenError("You are not in this game");
+        if (member.lastSeenAt !== undefined && now >= member.lastSeenAt &&
+            now - member.lastSeenAt < LOBBY_HEARTBEAT_MS) return current;
+        member.lastSeenAt = now;
+        return current;
+      });
     }
     if (state.gameStage !== "stage:in-game" || state.gameSubStage !== "sub:settling") {
       return state;

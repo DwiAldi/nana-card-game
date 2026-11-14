@@ -25,6 +25,7 @@ export type ActionRequest =
   | { action: "host"; name: string }
   | { action: "join"; roomId: string; name: string }
   | { action: "start"; roomId: string }
+  | { action: "ready"; roomId: string; isReady: boolean }
   | { action: "reveal-public"; roomId: string; cardId: string }
   | {
       action: "reveal-player";
@@ -153,6 +154,11 @@ export function parseActionInput(body: unknown): ActionRequest {
     case "start": {
       requireFields(input, ["action", "roomId"]);
       return { action, roomId: validateRoomId(input.roomId) };
+    }
+    case "ready": {
+      requireFields(input, ["action", "roomId", "isReady"]);
+      if (typeof input.isReady !== "boolean") throw new BadRequestError("Invalid ready state");
+      return { action, roomId: validateRoomId(input.roomId), isReady: input.isReady };
     }
     case "reveal-public": {
       requireFields(input, ["action", "roomId", "cardId"]);
