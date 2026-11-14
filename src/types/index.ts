@@ -1,7 +1,11 @@
+import type { RoundResult } from "@/lib/round-result";
+
 export type GameStagePrefix = `stage:${string}`;
 export type SubStagePrefix = `sub:${string}`;
 
 export interface ServerState {
+  roundNumber?: number;
+  roundResult?: RoundResult;
   gameId: string;
   gameStage: GameStagePrefix;
   gameSubStage?: SubStagePrefix | null;
@@ -13,6 +17,8 @@ export interface ServerState {
 }
 
 export interface Player {
+  wins?: number;
+  rematchReady?: boolean;
   id: string;
   name: string;
   seat: number;
@@ -57,6 +63,8 @@ export interface DisplayCard {
 }
 
 export interface PublicPlayer {
+  wins?: number;
+  rematchReady?: boolean;
   id: string;
   name: string;
   seat: number;
@@ -76,6 +84,8 @@ export interface PublicPlayer {
  * `viewerId` says whose view this projection belongs to.
  */
 export interface PublicGameState {
+  roundNumber?: number;
+  roundResult?: RoundResult;
   gameId: string;
   gameStage: GameStagePrefix;
   gameSubStage?: SubStagePrefix | null;
@@ -89,6 +99,8 @@ export interface PublicGameState {
 export type MultiplayerAction =
   | "start"
   | "ready"
+  | "rematch-ready"
+  | "rematch-start"
   | "reveal-public"
   | "reveal-player"
   | "chat";

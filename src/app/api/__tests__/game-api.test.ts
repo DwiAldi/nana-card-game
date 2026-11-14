@@ -119,6 +119,31 @@ async function authenticated(store: SessionStore, playerId: string) {
 }
 
 describe("secure game API", () => {
+  it("authenticates round-scoped rematch votes and preserves scores only on host start", async () => {
+    const { api, repository, sessions } = await fixture();
+    const state = createGameState(ROOM, P1, "Host", 1000);
+    state.gameStage = "stage:game-over";
+    state.players[0].isWinner = true;
+    state.players[0].collection = [1, 2, 3].map(n => ({ id: String(n).padStart(24, "0"), number: 7, isRevealed: true }));
+    state.players.push({ id: P2, name: "Guest", seat: 2, hand: [], collection: [], lastSeenAt: 1000 });
+    repository.state = state;
+    const host = { cookie: await authenticated(sessions, P1) };
+    const guest = { cookie: await authenticated(sessions, P2) };
+    const vote = { action: "rematch-ready", roomId: ROOM, roundNumber: 1, isReady: true };
+    expect((await api.action(post(vote))).status).toBe(401);
+    expect((await api.action(post({ action: "rematch-start", roomId: ROOM, roundNumber: 1 }, host))).status).toBe(409);
+    expect((await api.action(post(vote, host))).status).toBe(200);
+    expect((await api.action(post(vote, guest))).status).toBe(200);
+    expect((await api.action(post({ action: "rematch-start", roomId: ROOM, roundNumber: 1 }, guest))).status).toBe(403);
+    const response = await api.action(post({ action: "rematch-start", roomId: ROOM, roundNumber: 1 }, host));
+    expect(response.status).toBe(200);
+    const next = await response.json();
+    expect(next.roundNumber).toBe(2);
+    expect(next.roundResult).toBeUndefined();
+    expect(next.players[0].wins).toBe(1);
+    expect(next.players[1].hand.every((card: { number?: number }) => card.number === undefined)).toBe(true);
+    expect(next).not.toHaveProperty("history");
+  });
   it("authenticates readiness and returns confirmed lobby state without presence timestamps", async () => {
     const { api, repository, sessions } = await fixture();
     repository.state = createGameState(ROOM, P1, "Host", 1000);

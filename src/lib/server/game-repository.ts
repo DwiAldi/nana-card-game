@@ -11,6 +11,7 @@ import {
 import { ForbiddenError, NotFoundError, storageFailure } from "./errors";
 import { LOBBY_HEARTBEAT_MS } from "./lobby-state";
 import { CARD_ID_PATTERN, PLAYER_ID_PATTERN, ROOM_ID_PATTERN } from "./validation";
+import { winningReason, type RoundResult } from "@/lib/round-result";
 
 /**
  * Atomic game store.
@@ -226,6 +227,8 @@ function normalizePlayer(value: unknown): Player | null {
       "isPlaying",
       "hand",
       "collection",
+      "wins",
+      "rematchReady",
     ])
   ) {
     return null;
@@ -246,6 +249,8 @@ function normalizePlayer(value: unknown): Player | null {
       (Number.isSafeInteger(value.lastSeenAt) && Number(value.lastSeenAt) >= 0)) &&
     (value.isWinner === undefined || typeof value.isWinner === "boolean") &&
     (value.isPlaying === undefined || typeof value.isPlaying === "boolean") &&
+    (value.wins === undefined || (Number.isSafeInteger(value.wins) && Number(value.wins) >= 0)) &&
+    (value.rematchReady === undefined || typeof value.rematchReady === "boolean") &&
     hand &&
     collection
   ) {
@@ -258,6 +263,8 @@ function normalizePlayer(value: unknown): Player | null {
       ...(value.lastSeenAt === undefined ? {} : { lastSeenAt: Number(value.lastSeenAt) }),
       ...(value.isWinner === undefined ? {} : { isWinner: value.isWinner }),
       ...(value.isPlaying === undefined ? {} : { isPlaying: value.isPlaying }),
+      ...(value.wins === undefined ? {} : { wins: Number(value.wins) }),
+      ...(value.rematchReady === undefined ? {} : { rematchReady: value.rematchReady }),
       hand,
       collection,
     };
@@ -288,6 +295,14 @@ function normalizeMessage(value: unknown): Message | null {
   return null;
 }
 
+function normalizeRoundResult(value: unknown): RoundResult | null {
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, ["roundNumber", "winnerId", "reason"]) ||
+      !Number.isSafeInteger(value.roundNumber) || Number(value.roundNumber) < 1 ||
+      typeof value.winnerId !== "string" || !PLAYER_ID_PATTERN.test(value.winnerId) ||
+      typeof value.reason !== "string" || !["three-sets", "sevens", "sum-seven"].includes(value.reason)) return null;
+  return { roundNumber: Number(value.roundNumber), winnerId: value.winnerId, reason: value.reason as RoundResult["reason"] };
+}
+
 /** Whitelists rooms, dropping the deprecated history field to preserve memory play. */
 export function normalizeGameState(value: unknown): ServerState | null {
   if (
@@ -303,6 +318,8 @@ export function normalizeGameState(value: unknown): ServerState | null {
       "messages",
       // Accept only to discard legacy records; never return or persist this field.
       "history",
+      "roundNumber",
+      "roundResult",
     ])
   ) {
     return null;
@@ -310,6 +327,10 @@ export function normalizeGameState(value: unknown): ServerState | null {
   if (!Array.isArray(value.players) || !Array.isArray(value.messages)) return null;
   const players = value.players.map(normalizePlayer);
   const messages = value.messages.map(normalizeMessage);
+  const result = value.roundResult === undefined ? undefined : normalizeRoundResult(value.roundResult);
+  if (result === null || (result && (value.gameStage !== "stage:game-over" ||
+      result.roundNumber !== (value.roundNumber ?? 1) ||
+      !players.some(player => player?.id === result.winnerId && player.isWinner && winningReason(player.collection) === result.reason)))) return null;
   const cardDeck = value.cardDeck === undefined ? undefined : normalizeCards(value.cardDeck, false);
   const publicCards = value.publicCards === undefined
     ? undefined
@@ -326,6 +347,7 @@ export function normalizeGameState(value: unknown): ServerState | null {
       value.gameSubStage === "sub:settling") &&
     Number.isSafeInteger(value.timestamp) &&
     Number(value.timestamp) >= 0 &&
+    (value.roundNumber === undefined || (Number.isSafeInteger(value.roundNumber) && Number(value.roundNumber) >= 1)) &&
     players.every((player) => player !== null) &&
     messages.every((message) => message !== null) &&
     cardDeck !== null &&
@@ -336,6 +358,8 @@ export function normalizeGameState(value: unknown): ServerState | null {
       gameStage: value.gameStage,
       ...(value.gameSubStage === undefined ? {} : { gameSubStage: value.gameSubStage }),
       timestamp: Number(value.timestamp),
+      ...(value.roundNumber === undefined ? {} : { roundNumber: Number(value.roundNumber) }),
+      ...(result === undefined ? {} : { roundResult: result }),
       players: players as Player[],
       ...(cardDeck === undefined ? {} : { cardDeck }),
       ...(publicCards === undefined ? {} : { publicCards }),
@@ -366,7 +390,10 @@ function boundChat(state: ServerState): ServerState {
  */
 function isWatchConflict(error: unknown): boolean {
   if (error instanceof WatchError) return true;
-  return error instanceof Error && error.name === "WatchError";
+  // Next can bundle the client and this import with distinct class identities.
+  // node-redis's WatchError inherits Error.name rather than setting its own.
+  return error instanceof Error &&
+    (error.name === "WatchError" || error.constructor.name === "WatchError");
 }
 
 /**
@@ -515,18 +542,20 @@ export class RedisGameRepository implements GameRepository {
     if (!state.players.some((player) => player.id === playerId)) {
       throw new ForbiddenError("You are not in this game");
     }
-    if (state.gameStage === "stage:lobby") {
+    if (state.gameStage === "stage:lobby" || state.gameStage === "stage:game-over") {
       const viewer = state.players.find((player) => player.id === playerId)!;
       if (viewer.lastSeenAt !== undefined && now >= viewer.lastSeenAt &&
-          now - viewer.lastSeenAt < LOBBY_HEARTBEAT_MS) return state;
+          now - viewer.lastSeenAt < LOBBY_HEARTBEAT_MS &&
+          (state.gameStage === "stage:lobby" || state.roundResult)) return state;
       return this.updateGame(roomId, (current) => {
-        if (current.gameStage !== "stage:lobby") return current;
-        const member = current.players.find((player) => player.id === playerId);
+        if (current.gameStage !== "stage:lobby" && current.gameStage !== "stage:game-over") return current;
+        const next = current.gameStage === "stage:game-over" ? settleIfOverdue(current, playerId, now) : current;
+        const member = next.players.find((player) => player.id === playerId);
         if (!member) throw new ForbiddenError("You are not in this game");
         if (member.lastSeenAt !== undefined && now >= member.lastSeenAt &&
-            now - member.lastSeenAt < LOBBY_HEARTBEAT_MS) return current;
+            now - member.lastSeenAt < LOBBY_HEARTBEAT_MS) return next;
         member.lastSeenAt = now;
-        return current;
+        return next;
       });
     }
     if (state.gameStage !== "stage:in-game" || state.gameSubStage !== "sub:settling") {

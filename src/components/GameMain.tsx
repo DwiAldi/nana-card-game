@@ -1,35 +1,42 @@
 "use client";
 
-import React, { useEffect, useEffectEvent } from "react";
+import React, { useEffect, useEffectEvent, useRef } from "react";
 import { Box, Button, Flex, Text } from "@chakra-ui/react";
 import { MultiplayerAction, PublicGameState } from "@/types";
 import { useGameToast } from "@/lib/use-game-toast";
-import Confetti from "react-confetti";
-import { useReducedMotion } from "framer-motion";
-import { useWindowSize } from "@/lib/use-window-size";
 import ChatArea from "@/components/ChatArea";
-import BigToast from "@/components/BigToast";
 import { useGameSound } from "@/lib/use-game-sound";
 import { GameTable } from "@/features/game-table/components/GameTable";
+import { ResultRoom } from "@/features/results/ResultRoom";
 
 export default function GameMain({
   serverState,
   act,
   actionPending,
+  connectionError,
+  actionError,
 }: {
   serverState: PublicGameState;
   act: (action: MultiplayerAction, data?: unknown) => void;
   actionPending: boolean;
+  connectionError?: string;
+  actionError?: string;
 }) {
   const playerId = serverState.viewerId;
-  const { width, height } = useWindowSize();
-  const reducedMotion = useReducedMotion();
   const { toastInfo } = useGameToast();
   const { playWoosh, playWin, playDingDong } = useGameSound();
 
   const playingPlayer = serverState.players.find((p) => p.isPlaying);
   const isMePlaying = playingPlayer?.id === playerId;
   const gameOver = serverState.gameStage === "stage:game-over";
+  const previousStage = useRef(serverState.gameStage);
+  const interactionBlocked = actionPending || Boolean(connectionError);
+  useEffect(() => {
+    if (previousStage.current === "stage:game-over" && serverState.gameStage === "stage:in-game") {
+      document.querySelector<HTMLElement>('main[aria-label="NANA game table"]')?.focus();
+    }
+    previousStage.current = serverState.gameStage;
+  }, [serverState.gameStage]);
 
   const announceCurrentPlayer = useEffectEvent(() => {
     if (isMePlaying) {
@@ -56,7 +63,7 @@ export default function GameMain({
 
   return (
     <Box minH="100dvh" w="100%" position="relative">
-      <Flex
+      {!gameOver && <Flex
         as="section"
         aria-label="Room controls"
         position="fixed"
@@ -88,13 +95,13 @@ export default function GameMain({
         >
           Invite
         </Button>
-      </Flex>
+      </Flex>}
 
-      <GameTable
+      {gameOver ? <ResultRoom state={serverState} onAction={act} actionPending={actionPending} connectionError={connectionError} actionError={actionError} /> : <GameTable
         state={serverState}
-        actionPending={actionPending}
+        actionPending={interactionBlocked}
         onAction={act}
-      />
+      />}
 
       <Box
         position="static"
@@ -104,19 +111,10 @@ export default function GameMain({
         <ChatArea
           messages={serverState.messages}
           act={act}
-          disabled={actionPending}
+          disabled={interactionBlocked}
         />
       </Box>
 
-      <Confetti
-        width={width}
-        height={height}
-        recycle={false}
-        run={gameOver && !reducedMotion}
-        style={{ maxWidth: "100%" }}
-      />
-
-      <BigToast message={gameOver ? "Game over" : undefined} />
     </Box>
   );
 }

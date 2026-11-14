@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PublicGameState } from "@/types";
+import type { PublicGameState, MultiplayerAction } from "@/types";
 import GameRoomPage from "./page";
 import { gameApi } from "@/lib/client-api";
 
@@ -13,10 +13,10 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "room1234" }),
 }));
 vi.mock("@/lib/client-api", () => ({
-  gameApi: { poll: vi.fn(), ready: vi.fn(), start: vi.fn() },
+  gameApi: { poll: vi.fn(), ready: vi.fn(), start: vi.fn(), rematchReady: vi.fn(), startRematch: vi.fn() },
   GameApiError: class extends Error {},
 }));
-vi.mock("@/components/GameMain", () => ({ default: () => <div>Game table rendered</div> }));
+vi.mock("@/components/GameMain", () => ({ default: ({ serverState, act, actionError, actionPending }: { serverState: PublicGameState; act: (action: MultiplayerAction, data?: unknown) => void; actionError?: string; actionPending: boolean }) => <div>Game table rendered<button disabled={actionPending} onClick={() => act("rematch-ready", { roundNumber: serverState.roundNumber, isReady: true })}>Test rematch vote</button><button disabled={actionPending} onClick={() => act("rematch-start", { roundNumber: serverState.roundNumber })}>Test rematch start</button>{actionError && <p role="alert">{actionError}</p>}</div> }));
 vi.mock("@/components/GameRuleButton", () => ({ default: () => null }));
 vi.mock("@/components/FullScreenButton", () => ({ default: () => null }));
 vi.mock("@/components/VolumeButton", () => ({ default: () => null }));
@@ -58,5 +58,27 @@ describe("room stage presentation", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Ready" }));
     await waitFor(() => expect(gameApi.ready).toHaveBeenCalledWith("room1234", true));
     expect(await screen.findByText("Ready · Connected")).toBeDefined();
+  });
+
+  it("dispatches rematch intents with the displayed round, then renders the new game", async () => {
+    const result = { ...lobby, gameStage: "stage:game-over" as const, roundNumber: 5 };
+    vi.mocked(gameApi.poll).mockResolvedValue(result);
+    vi.mocked(gameApi.rematchReady).mockResolvedValue(result);
+    vi.mocked(gameApi.startRematch).mockResolvedValue({ ...result, roundNumber: 6, gameStage: "stage:in-game" });
+    render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Test rematch vote" }));
+    await waitFor(() => expect(gameApi.rematchReady).toHaveBeenCalledWith("room1234", 5, true));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Test rematch start" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Test rematch start" }));
+    await waitFor(() => expect(gameApi.startRematch).toHaveBeenCalledWith("room1234", 5));
+  });
+
+  it("keeps rematch errors adjacent to the results instead of losing the board", async () => {
+    vi.mocked(gameApi.poll).mockResolvedValue({ ...lobby, gameStage: "stage:game-over", roundNumber: 1 });
+    vi.mocked(gameApi.rematchReady).mockRejectedValueOnce(new Error("The round changed."));
+    render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Test rematch vote" }));
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "The round changed.");
+    expect(screen.getByText("Game table rendered")).toBeDefined();
   });
 });

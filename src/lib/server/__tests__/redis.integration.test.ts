@@ -92,6 +92,23 @@ async function waitForTtlAtMost(
 const revealedCards = (state: ServerState | null) =>
   (state?.players ?? []).flatMap((player) => player.hand).filter((card) => card.isRevealed);
 
+async function settlingResultRoom(): Promise<string> {
+  const created = await repository.createGame({ hostPlayerId: HOST_ID, hostName: "Host" });
+  const id = created.gameId;
+  await repository.updateGame(id, state => applyGameAction(state, { type: "join", name: "Guest" }, GUEST_ID, T0));
+  await repository.updateGame(id, state => applyGameAction(state, { type: "ready", isReady: true }, GUEST_ID, T0));
+  await repository.updateGame(id, state => applyGameAction(state, { type: "start" }, HOST_ID, T0, deterministicDeps));
+  await repository.updateGame(id, state => {
+    state.players[0].collection = state.players[0].hand.slice(0, 6).map((card, i) => ({ ...card, number: i < 3 ? 1 : 4, isRevealed: true }));
+    state.players[0].hand = state.players[0].hand.slice(6);
+    state.publicCards = state.publicCards!.map((card, i) => i < 3 ? { ...card, number: 9, isRevealed: true } : card);
+    state.gameSubStage = "sub:settling";
+    state.timestamp = T0;
+    return state;
+  });
+  return id;
+}
+
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, ms);
@@ -129,6 +146,56 @@ afterAll(async () => {
 });
 
 describeWithRedis("redis game repository", () => {
+  it("awards one win under racing settlements, retains scores on reload, and deals one rematch", async () => {
+    const id = await settlingResultRoom();
+    const settled = await Promise.all([HOST_ID, GUEST_ID, HOST_ID].map(playerId => repository.pollGame(id, playerId, T0 + SETTLE_DELAY_MS + 1)));
+    for (const state of settled) {
+      expect(state?.roundResult).toEqual({ roundNumber: 1, winnerId: HOST_ID, reason: "three-sets" });
+      expect(state?.players[0].wins).toBe(1);
+    }
+    const reloaded = await repository.pollGame(id, GUEST_ID, T0 + 3000);
+    expect(reloaded?.players[0].wins).toBe(1);
+    const oldIds = new Set(reloaded!.players.flatMap(player => [...player.hand, ...player.collection]).concat(reloaded!.publicCards!).map(card => card.id));
+    await Promise.all([HOST_ID, GUEST_ID].map(playerId => repository.updateGame(id, state => applyGameAction(state, { type: "rematch-ready", roundNumber: 1, isReady: true }, playerId, T0 + 3000))));
+    const starts = await Promise.allSettled([1, 2].map(() => repository.updateGame(id, state => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST_ID, T0 + 3000))));
+    expect(starts.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(starts.filter(result => result.status === "rejected")).toHaveLength(1);
+    const next = await repository.readGame(id);
+    expect(next?.roundNumber).toBe(2);
+    expect(next?.roundResult).toBeUndefined();
+    expect(next?.players[0].wins).toBe(1);
+    expect(next?.players.every(player => !player.rematchReady && !player.isWinner && player.collection.length === 0)).toBe(true);
+    expect(next?.players.flatMap(player => player.hand).every(card => !card.isRevealed && !oldIds.has(card.id))).toBe(true);
+    expect(next?.players.map(player => player.id)).toEqual([HOST_ID, GUEST_ID]);
+    expect(toPublicState(next!, GUEST_ID).players[0].hand.every(card => card.number === undefined)).toBe(true);
+    expect(next).not.toHaveProperty("history");
+    await expect(repository.updateGame(id, state => applyGameAction(state, { type: "rematch-ready", roundNumber: 1, isReady: true }, GUEST_ID, T0 + 3001))).rejects.toThrow(ConflictError);
+  });
+
+  it("a committed unready vote prevents an in-flight rematch from dealing on retry", async () => {
+    const id = await settlingResultRoom();
+    await repository.pollGame(id, HOST_ID, T0 + SETTLE_DELAY_MS + 1);
+    for (const playerId of [HOST_ID, GUEST_ID]) await repository.updateGame(id, state => applyGameAction(state, { type: "rematch-ready", roundNumber: 1, isReady: true }, playerId, T0 + 3000));
+    let release!: () => void, captured!: () => void;
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    const ready = new Promise<void>(resolve => { captured = resolve; });
+    const pending = repository.updateGame(id, async state => {
+      const candidate = applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST_ID, T0 + 3000);
+      captured(); await barrier; return candidate;
+    });
+    const rejected = expect(pending).rejects.toThrow(ConflictError);
+    await ready;
+    try {
+      await repository.updateGame(id, state => applyGameAction(state, { type: "rematch-ready", roundNumber: 1, isReady: false }, GUEST_ID, T0 + 3000));
+    } finally { release(); }
+    await rejected;
+    const state = await repository.readGame(id);
+    expect(state?.gameStage).toBe("stage:game-over");
+    expect(state?.roundNumber).toBe(1);
+    expect(state?.players[0].wins).toBe(1);
+    expect(state?.players[1].rematchReady).toBe(false);
+  });
+
   it("removes legacy history from stored rooms on read without refreshing expiry", async () => {
     const created = await repository.createGame({ hostPlayerId: HOST_ID, hostName: "Host" });
     const legacy = { ...created, history: { sequence: 1, turn: 1, events: [

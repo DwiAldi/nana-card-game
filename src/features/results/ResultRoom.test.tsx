@@ -1,0 +1,104 @@
+// @vitest-environment happy-dom
+import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import type { PublicGameState } from "@/types";
+import { ResultRoom } from "./ResultRoom";
+
+const state = (): PublicGameState => ({
+  gameId: "room1234", gameStage: "stage:game-over", gameSubStage: null, timestamp: 1,
+  roundNumber: 6, roundResult: { roundNumber: 6, winnerId: "maya", reason: "three-sets" }, viewerId: "me",
+  players: [
+    { id: "me", name: "Aldi", seat: 1, wins: 2, isHost: true, isPlaying: false, isWinner: false, isReady: false, rematchReady: false, isConnected: true, hand: [{ id: "private", isRevealed: false, number: 11 }], collection: [] },
+    { id: "maya", name: "Maya", seat: 2, wins: 3, isHost: false, isPlaying: false, isWinner: true, isReady: false, rematchReady: false, isConnected: true, hand: [{ id: "hidden", isRevealed: false }], collection: [1, 4, 9].flatMap(number => Array.from({ length: 3 }, (_, i) => ({ id: `${number}-${i}`, number, isRevealed: true as const }))) },
+  ], publicCards: [], messages: [],
+});
+const renderResult = (game = state(), extras = {}) => render(<ChakraProvider value={defaultSystem}><ResultRoom state={game} actionPending={false} onAction={() => undefined} {...extras} /></ChakraProvider>);
+
+test("shows the three-set winner with all nine public faces, no hidden hands, and one roster", () => {
+  const { container } = renderResult();
+  const heading = screen.getByRole("heading", { name: "Maya wins!" });
+  expect(document.activeElement).toBe(heading);
+  expect(screen.getByText("Collected three complete sets.")).toBeDefined();
+  expect(container.querySelectorAll('img[src^="/img/nana/card_"]')).toHaveLength(9);
+  expect(container.querySelector('img[src="/img/nana/card_11.png"]')).toBeNull();
+  expect(container.querySelector('img[src="/img/nana/card_back.png"]')).toBeNull();
+  expect(screen.getAllByText("Maya")).toHaveLength(1);
+});
+
+test("ready/unready sends only the viewer vote with the current round", () => {
+  const onAction = vi.fn();
+  const game = state();
+  const { rerender } = renderResult(game, { onAction });
+  fireEvent.click(screen.getByRole("button", { name: "Ready for rematch" }));
+  expect(onAction).toHaveBeenCalledWith("rematch-ready", { roundNumber: 6, isReady: true });
+  game.players[0].rematchReady = true;
+  rerender(<ChakraProvider value={defaultSystem}><ResultRoom state={game} actionPending={false} onAction={onAction} /></ChakraProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Not ready" }));
+  expect(onAction).toHaveBeenLastCalledWith("rematch-ready", { roundNumber: 6, isReady: false });
+});
+
+test("host Start requires every vote and connected seat; guests cannot start", () => {
+  const onAction = vi.fn();
+  const game = state();
+  const { rerender } = renderResult(game, { onAction });
+  expect((screen.getByRole("button", { name: "Start rematch" }) as HTMLButtonElement).disabled).toBe(true);
+  for (const player of game.players) player.rematchReady = true;
+  rerender(<ChakraProvider value={defaultSystem}><ResultRoom state={game} actionPending={false} onAction={onAction} /></ChakraProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Start rematch" }));
+  expect(onAction).toHaveBeenCalledWith("rematch-start", { roundNumber: 6 });
+  game.players[1].isConnected = false;
+  rerender(<ChakraProvider value={defaultSystem}><ResultRoom state={game} actionPending={false} onAction={onAction} /></ChakraProvider>);
+  expect((screen.getByRole("button", { name: "Start rematch" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText("Maya is disconnected.")).toBeDefined();
+  game.viewerId = "maya";
+  rerender(<ChakraProvider value={defaultSystem}><ResultRoom state={game} actionPending={false} onAction={onAction} /></ChakraProvider>);
+  expect(screen.queryByRole("button", { name: "Start rematch" })).toBeNull();
+});
+
+test("pending and lost connection disable votes and surface adjacent errors", () => {
+  renderResult(state(), { actionPending: true, connectionError: "Reconnecting…", actionError: "The room changed." });
+  expect((screen.getByRole("button", { name: "Ready for rematch" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole("status").textContent).toContain("Reconnecting…");
+  expect(screen.getByRole("alert").textContent).toBe("The room changed.");
+});
+
+test.each([{ reason: "sevens" as const, numbers: [7], text: "Collected a set of 7s." }, { reason: "sum-seven" as const, numbers: [3, 4], text: "Collected two sets whose numbers add up to 7." }])("renders $reason using its actual collected triplets", ({ reason, numbers, text }) => {
+  const game = state();
+  game.roundResult!.reason = reason;
+  game.players[1].collection = numbers.flatMap(number => Array.from({ length: 3 }, (_, i) => ({ id: `${number}-${i}`, number, isRevealed: true as const })));
+  const { container } = renderResult(game);
+  expect(screen.getByText(text)).toBeDefined();
+  expect(container.querySelectorAll("img")).toHaveLength(numbers.length * 3);
+});
+
+test("a missing winner never invents a result or enables a rematch", () => {
+  const game = state(); delete game.roundResult; game.players[1].isWinner = false;
+  renderResult(game);
+  expect(screen.getByRole("heading", { name: "Round complete" })).toBeDefined();
+  expect((screen.getByRole("button", { name: "Start rematch" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("a repeated poll does not steal focus from a rematch control", () => {
+  const game = state();
+  const { rerender } = renderResult(game);
+  const vote = screen.getByRole("button", { name: "Ready for rematch" });
+  vote.focus();
+  rerender(<ChakraProvider value={defaultSystem}><ResultRoom state={{ ...game }} actionPending={false} onAction={() => undefined} /></ChakraProvider>);
+  expect(document.activeElement).toBe(vote);
+});
+
+test("restores focus after a pending readiness request disables the native control", () => {
+  const game = state();
+  const { rerender } = renderResult(game);
+  const vote = screen.getByRole("button", { name: "Ready for rematch" });
+  vote.focus(); fireEvent.click(vote);
+  rerender(<ChakraProvider value={defaultSystem}><ResultRoom state={game} actionPending onAction={() => undefined} /></ChakraProvider>);
+  document.body.tabIndex = -1;
+  document.body.focus();
+  expect(document.activeElement).toBe(document.body);
+  game.players[0].rematchReady = true;
+  rerender(<ChakraProvider value={defaultSystem}><ResultRoom state={game} actionPending={false} onAction={() => undefined} /></ChakraProvider>);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Not ready" }));
+  document.body.removeAttribute("tabindex");
+});

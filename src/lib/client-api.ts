@@ -47,6 +47,8 @@ async function action(payload: object): Promise<PublicGameState> {
 }
 
 export const gameApi = {
+  rematchReady: (roomId: string, roundNumber: number, isReady: boolean) => action({ action: "rematch-ready", roomId, roundNumber, isReady }),
+  startRematch: (roomId: string, roundNumber: number) => action({ action: "rematch-start", roomId, roundNumber }),
   host: (name: string) => action({ action: "host", name }),
   join: (roomId: string, name: string) => action({ action: "join", roomId, name }),
   start: (roomId: string) => action({ action: "start", roomId }),

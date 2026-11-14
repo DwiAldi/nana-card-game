@@ -26,6 +26,8 @@ export type ActionRequest =
   | { action: "join"; roomId: string; name: string }
   | { action: "start"; roomId: string }
   | { action: "ready"; roomId: string; isReady: boolean }
+  | { action: "rematch-ready"; roomId: string; roundNumber: number; isReady: boolean }
+  | { action: "rematch-start"; roomId: string; roundNumber: number }
   | { action: "reveal-public"; roomId: string; cardId: string }
   | {
       action: "reveal-player";
@@ -159,6 +161,17 @@ export function parseActionInput(body: unknown): ActionRequest {
       requireFields(input, ["action", "roomId", "isReady"]);
       if (typeof input.isReady !== "boolean") throw new BadRequestError("Invalid ready state");
       return { action, roomId: validateRoomId(input.roomId), isReady: input.isReady };
+    }
+    case "rematch-ready":
+    case "rematch-start": {
+      requireFields(input, action === "rematch-ready" ? ["action", "roomId", "roundNumber", "isReady"] : ["action", "roomId", "roundNumber"]);
+      if (!Number.isSafeInteger(input.roundNumber) || Number(input.roundNumber) < 1) throw new BadRequestError("Invalid round number");
+      const base = { roomId: validateRoomId(input.roomId), roundNumber: Number(input.roundNumber) };
+      if (action === "rematch-ready") {
+        if (typeof input.isReady !== "boolean") throw new BadRequestError("Invalid ready state");
+        return { action, ...base, isReady: input.isReady };
+      }
+      return { action, ...base };
     }
     case "reveal-public": {
       requireFields(input, ["action", "roomId", "cardId"]);

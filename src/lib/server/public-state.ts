@@ -64,6 +64,8 @@ function toPublicPlayer(
   const isViewer = player.id === viewerId;
   return {
     id: player.id,
+    wins: player.wins ?? 0,
+    rematchReady: player.rematchReady === true,
     name: player.name,
     seat: player.seat,
     isReady: player.isReady === true,
@@ -86,9 +88,15 @@ export function toPublicState(
     gameStage: state.gameStage,
     gameSubStage: state.gameSubStage ?? null,
     timestamp: state.timestamp,
+    roundNumber: state.roundNumber ?? 1,
+    ...(state.roundResult ? { roundResult: {
+      roundNumber: state.roundResult.roundNumber,
+      winnerId: state.roundResult.winnerId,
+      reason: state.roundResult.reason,
+    } } : {}),
     viewerId,
     players: state.players.map((player) =>
-      toPublicPlayer(player, viewerId, state.gameStage === "stage:lobby", now)),
+      toPublicPlayer(player, viewerId, state.gameStage === "stage:lobby" || state.gameStage === "stage:game-over", now)),
     publicCards: (state.publicCards ?? []).map((card) => toPublicCard(card)),
     messages: state.messages.map((message) => ({
       playerName: message.playerName,

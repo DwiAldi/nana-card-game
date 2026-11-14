@@ -180,6 +180,10 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
 
 function toEngineAction(input: Exclude<ActionRequest, { action: "host" | "join" }>): GameAction {
   switch (input.action) {
+    case "rematch-ready":
+      return { type: "rematch-ready", roundNumber: input.roundNumber, isReady: input.isReady };
+    case "rematch-start":
+      return { type: "rematch-start", roundNumber: input.roundNumber };
     case "start":
       return { type: "start" };
     case "ready":

@@ -105,11 +105,10 @@ describe("GameMain", () => {
     expect(screen.getByRole("button", { name: "Copy invite link" })).toBeDefined();
   });
 
-  test("reserves BigToast and confetti for game over", () => {
+  test("replaces the table with results rather than a toast or confetti overlay", () => {
     const { rerender } = renderMain(state());
 
     expect(screen.queryByTestId("big-toast")).toBeNull();
-    expect(screen.getByTestId("confetti").getAttribute("data-run")).toBe("false");
 
     rerender(
       <ChakraProvider value={defaultSystem}>
@@ -121,7 +120,9 @@ describe("GameMain", () => {
       </ChakraProvider>,
     );
 
-    expect(screen.getByTestId("big-toast").textContent).toBe("Game over");
-    expect(screen.getByTestId("confetti").getAttribute("data-run")).toBe("true");
+    expect(screen.getByRole("heading", { name: "Round complete" })).toBeDefined();
+    expect(screen.queryByTestId("game-table")).toBeNull();
+    expect(screen.queryByTestId("big-toast")).toBeNull();
+    expect(screen.queryByTestId("confetti")).toBeNull();
   });
 });

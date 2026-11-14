@@ -15,6 +15,8 @@ import {
 import { GAME_RULES } from "@/lib/rules";
 import { ApiError, BadRequestError, ForbiddenError } from "./errors";
 import { startBlocker } from "./lobby-state";
+import { isConnected } from "./lobby-state";
+import { finalizeRoundResult } from "./round-result";
 
 /**
  * Authorized game transitions.
@@ -47,6 +49,8 @@ export type GameAction =
   | { type: "join"; name: string }
   | { type: "ready"; isReady: boolean }
   | { type: "start" }
+  | { type: "rematch-ready"; roundNumber: number; isReady: boolean }
+  | { type: "rematch-start"; roundNumber: number }
   | { type: "reveal-public"; cardId: string }
   | {
       type: "reveal-player";
@@ -94,6 +98,7 @@ export function createGameState(
 ): ServerState {
   return {
     gameId,
+    roundNumber: 1,
     gameStage: "stage:lobby",
     gameSubStage: null,
     timestamp: now,
@@ -155,6 +160,32 @@ function requireRevealTurn(state: ServerState, playerId: string): void {
   }
 }
 
+function dealRound(next: ServerState, hostId: string, now: number, deps: GameEngineDeps): ServerState {
+  const rule = GAME_RULES[next.players.length];
+  if (!rule) throw new ConflictError("Unsupported player count");
+  const deck = buildDeck(rule, deps);
+  next.players = next.players.map((player, index) => ({
+    ...player,
+    hand: deck.slice(index * rule.handNumber, (index + 1) * rule.handNumber).sort(sortByNumberAsc),
+    collection: [], isPlaying: player.id === hostId, isWinner: false,
+    isReady: false, rematchReady: false, wins: player.wins ?? 0,
+  }));
+  next.publicCards = deck.slice(next.players.length * rule.handNumber);
+  next.cardDeck = [];
+  next.gameStage = "stage:in-game";
+  next.gameSubStage = "sub:playing";
+  next.timestamp = now;
+  next.roundNumber ??= 1;
+  delete next.roundResult;
+  return next;
+}
+
+function requireResultRound(state: ServerState, roundNumber: number): void {
+  if (state.gameStage !== "stage:game-over" || roundNumber !== (state.roundNumber ?? 1) || !state.roundResult) {
+    throw new ConflictError("This result is no longer available. Refresh the room.");
+  }
+}
+
 /**
  * Applies a validated action to a state. Returns a new state; the input is
  * never mutated. Throws `ApiError` subclasses for every denied transition so
@@ -202,9 +233,30 @@ export function applyGameAction(
   // rejected actions never pay for a clone.
   const member = requireMember(state, playerId);
 
-  const next = structuredClone(state);
+  const next = finalizeRoundResult(structuredClone(state));
 
   switch (action.type) {
+    case "rematch-ready": {
+      requireResultRound(next, action.roundNumber);
+      const player = next.players.find(player => player.id === playerId)!;
+      player.rematchReady = action.isReady;
+      player.lastSeenAt = now;
+      return next;
+    }
+    case "rematch-start": {
+      requireResultRound(next, action.roundNumber);
+      if (!member.isHost) throw new ForbiddenError("Only the host can start a rematch");
+      if (next.players.length < MIN_PLAYERS || next.players.length > MAX_PLAYERS) throw new ConflictError("Requires two to six players");
+      next.players.find(player => player.id === playerId)!.lastSeenAt = now;
+      for (const player of next.players) {
+        if (!isConnected(player, now)) throw new ConflictError(`${player.name} is disconnected.`);
+        if (!player.rematchReady) throw new ConflictError(`Waiting for ${player.name} to ready for rematch.`);
+      }
+      const roundNumber = (next.roundNumber ?? 1) + 1;
+      if (!Number.isSafeInteger(roundNumber)) throw new ConflictError("Room round limit reached");
+      next.roundNumber = roundNumber;
+      return dealRound(next, playerId, now, deps);
+    }
     case "ready": {
       if (next.gameStage !== "stage:lobby") {
         throw new ConflictError("The game has already started");
@@ -236,23 +288,7 @@ export function applyGameAction(
       const blocker = startBlocker(next, now);
       if (blocker) throw new ConflictError(blocker);
       next.players.find((player) => player.id === playerId)!.lastSeenAt = now;
-      const deck = buildDeck(rule, deps);
-      const handNumber = rule.handNumber;
-      next.players = next.players.map((player, index) => ({
-        ...player,
-        hand: deck
-          .slice(index * handNumber, (index + 1) * handNumber)
-          .sort(sortByNumberAsc),
-        collection: [],
-        isPlaying: player.id === playerId,
-        isWinner: false,
-      }));
-      next.publicCards = deck.slice(playerCount * handNumber);
-      next.cardDeck = [];
-      next.gameStage = "stage:in-game";
-      next.gameSubStage = "sub:playing";
-      next.timestamp = now;
-      return next;
+      return dealRound(next, playerId, now, deps);
     }
 
     case "reveal-public": {
@@ -331,6 +367,7 @@ export function settleIfOverdue(
 
   const next = structuredClone(state);
 
+  if (next.gameStage === "stage:game-over") return finalizeRoundResult(next);
   if (next.gameStage !== "stage:in-game" || next.gameSubStage !== "sub:settling") {
     return next;
   }
@@ -364,5 +401,5 @@ export function settleIfOverdue(
     });
   }
 
-  return next;
+  return finalizeRoundResult(next);
 }

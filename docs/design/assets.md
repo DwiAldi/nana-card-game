@@ -2,7 +2,7 @@
 
 ## Felt table background
 
-- **Use:** multiplayer gameplay table only, behind the live seats, cards, Challenge Ribbon, and status UI.
+- **Use:** the multiplayer table, home, lobby, and approved Phase 4 results screen. The owner requested the same felt across these surfaces; panels retain opaque, readable backgrounds.
 - **Generated:** 2026-11-14, `openai/gpt-image-2`.
 - **Source draft:** `/tmp/opencode/nana-table-felt-draft.png` (1672 × 941 PNG, temporary local preview; not shipped).
 - **Export:** `public/img/table/nana-felt.webp` (1672 × 941, ImageMagick WebP quality 82, approximately 164 KB).

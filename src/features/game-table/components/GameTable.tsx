@@ -99,7 +99,7 @@ export function GameTable({ state, actionPending, onAction }: GameTableProps) {
   );
 
   return (
-    <main className={styles.table} aria-label="NANA game table">
+    <main className={styles.table} aria-label="NANA game table" tabIndex={-1}>
       <div className={styles.turnBar}>
         <TurnHud
           activePlayerName={view.activePlayerName}
