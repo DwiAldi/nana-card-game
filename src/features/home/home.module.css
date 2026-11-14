@@ -1,4 +1,4 @@
-.home { min-height: 100dvh; padding: clamp(1rem, 3vw, 2rem); background: radial-gradient(ellipse at 50% 28%, var(--nana-table-felt), var(--nana-night-felt) 76%); }
+.home { min-height: 100dvh; padding: clamp(1rem, 3vw, 2rem); background: var(--nana-night-felt) url("/img/table/nana-felt.webp") center / cover no-repeat; }
 .content { max-width: 62rem; margin: 0 auto; }.top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
 .brand { color: var(--nana-turn-gold); font: 900 1.7rem/1 var(--font-display); letter-spacing: -.055em; }.brand span { display: block; color: var(--nana-text-muted); font: 700 .58rem var(--font-body); letter-spacing: .2em; margin-top: .2rem; }
 .utilities { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }.utilities a { color: var(--nana-card-ivory); border: 1px solid var(--nana-border); padding: .4rem .7rem; border-radius: 999px; font-size: .78rem; }

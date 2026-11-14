@@ -1,7 +1,7 @@
 .lobby {
   min-height: 100dvh;
   padding: clamp(1rem, 3vw, 2rem);
-  background: radial-gradient(ellipse at 50% 36%, var(--nana-table-felt), var(--nana-night-felt) 78%);
+  background: var(--nana-night-felt) url("/img/table/nana-felt.webp") center / cover no-repeat;
   color: var(--nana-text);
 }
 .content { max-width: 66rem; margin: 0 auto; }
