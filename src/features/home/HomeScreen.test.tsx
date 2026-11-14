@@ -20,10 +20,24 @@ describe("HomeScreen", () => {
     render(<HomeScreen joinParam={null} />);
     expect(screen.getByRole("button", { name: /Play with friends/ })).toBeDefined();
     expect(screen.getByRole("button", { name: /Join with code/ })).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Flip sample card 1" }));
-    expect(screen.getByRole("button", { name: "Sample card 1: 3" })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: /Play against bots/ }));
     expect(push).toHaveBeenCalledWith("/local");
+  });
+
+  it("uses the NANA artwork for sample backs and restores it when flipped down", () => {
+    render(<HomeScreen joinParam={null} />);
+    const backs = screen.getAllByRole("button", { name: /Flip sample card/ });
+    expect(backs).toHaveLength(5);
+    for (const card of backs) {
+      expect(card.querySelector('img[src="/img/nana/card_back.png"][alt=""]')).not.toBeNull();
+    }
+    fireEvent.click(backs[0]);
+    const revealed = screen.getByRole("button", { name: "Sample card 1: 3" });
+    expect(revealed.textContent).toBe("3");
+    expect(revealed.querySelector("img")).toBeNull();
+    fireEvent.click(revealed);
+    expect(screen.getByRole("button", { name: "Flip sample card 1" })
+      .querySelector('img[src="/img/nana/card_back.png"]')).not.toBeNull();
   });
 
   it("opens an editable join form for an invitation and preserves input after failure", async () => {

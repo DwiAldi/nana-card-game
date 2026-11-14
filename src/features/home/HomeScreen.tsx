@@ -2,6 +2,7 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import GameRuleButton from "@/components/GameRuleButton";
 import { gameApi } from "@/lib/client-api";
 import { useJoinRoomId } from "@/lib/use-join-room-id";
@@ -84,7 +85,8 @@ export function HomeScreen({ joinParam }: { joinParam: string | null }) {
                 style={{ "--card-index": index, "--card-offset": index - 2 } as React.CSSProperties}
                 onClick={() => setRevealed((current) => current.includes(index)
                   ? current.filter((entry) => entry !== index) : [...current, index])}>
-                {revealed.includes(index) ? value : "✳"}
+                {revealed.includes(index) ? value : <Image src="/img/nana/card_back.png"
+                  alt="" width={165} height={249} unoptimized className={styles.cardBack} />}
               </button>
             ))}
           </div>
