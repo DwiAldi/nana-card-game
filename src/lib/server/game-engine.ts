@@ -15,7 +15,6 @@ import {
 import { GAME_RULES } from "@/lib/rules";
 import { ApiError, BadRequestError, ForbiddenError } from "./errors";
 import { startBlocker } from "./lobby-state";
-import { appendGameEvent, createGameHistory } from "./game-history";
 
 /**
  * Authorized game transitions.
@@ -253,9 +252,6 @@ export function applyGameAction(
       next.gameStage = "stage:in-game";
       next.gameSubStage = "sub:playing";
       next.timestamp = now;
-      next.history = createGameHistory();
-      appendGameEvent(next.history, { type: "deal", actorPlayerId: playerId }, now);
-      appendGameEvent(next.history, { type: "turn-changed", playerId }, now);
       return next;
     }
 
@@ -272,9 +268,6 @@ export function applyGameAction(
         throw new ConflictError("Card already revealed");
       }
       cardToReveal.isRevealed = true;
-      if (next.history) appendGameEvent(next.history, {
-        type: "reveal", actorPlayerId: playerId, cardId: cardToReveal.id, number: cardToReveal.number,
-      }, now);
       if (isTurnOver(next)) {
         next.gameSubStage = "sub:settling";
         next.timestamp = now;
@@ -299,10 +292,6 @@ export function applyGameAction(
         throw new ConflictError("No more cards to reveal");
       }
       targetCard.isRevealed = true;
-      if (next.history) appendGameEvent(next.history, {
-        type: "reveal", actorPlayerId: playerId, targetPlayerId: target.id,
-        cardId: targetCard.id, number: targetCard.number,
-      }, now);
       if (isTurnOver(next)) {
         next.gameSubStage = "sub:settling";
         next.timestamp = now;
@@ -357,12 +346,6 @@ export function settleIfOverdue(
   if (challengeSuccess(revealedCards)) {
     removeTargetCards(next, revealedCards[0].number);
     currentPlayer.collection = [...currentPlayer.collection, ...revealedCards];
-    if (next.history) appendGameEvent(next.history, {
-      type: "set-collected", actorPlayerId: currentPlayer.id,
-      number: revealedCards[0].number, cardIds: revealedCards.map(card => card.id),
-    }, now);
-  } else if (next.history) {
-    appendGameEvent(next.history, { type: "challenge-failed", actorPlayerId: currentPlayer.id }, now);
   }
 
   currentPlayer.isPlaying = false;
@@ -379,17 +362,6 @@ export function settleIfOverdue(
       player.isPlaying = false;
       if (player.id === winner.id) player.isWinner = true;
     });
-    next.history ??= createGameHistory();
-    appendGameEvent(next.history, { type: "game-ended", winnerPlayerId: winner.id }, now);
-  } else {
-    if (next.history) {
-      if (!Number.isSafeInteger(next.history.turn + 1)) throw new Error("Turn sequence exhausted");
-      next.history.turn += 1;
-    } else {
-      // Never infer a legacy challenge's reveal order from its snapshot arrays.
-      next.history = createGameHistory();
-    }
-    appendGameEvent(next.history, { type: "turn-changed", playerId: nextPlayer.id }, now);
   }
 
   return next;

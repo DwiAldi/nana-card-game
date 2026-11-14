@@ -1,5 +1,7 @@
 # NANA Authoritative History Implementation Plan
 
+> **Superseded by owner feedback:** Do not implement or restore this feature. The owner rejected recent plays and retained reveal history to preserve NANA's memory challenge. History recording and API exposure are removed; existing stored logs are discarded on room access. This document records the earlier implementation only.
+
 > **For agentic workers:** Use executing-plans to implement this slice inline. Steps use checkbox syntax for tracking.
 
 **Goal:** Persist a bounded, ordered public event history atomically with confirmed multiplayer actions, preserving it across reconnects.

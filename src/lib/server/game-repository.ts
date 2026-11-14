@@ -11,7 +11,6 @@ import {
 import { ForbiddenError, NotFoundError, storageFailure } from "./errors";
 import { LOBBY_HEARTBEAT_MS } from "./lobby-state";
 import { CARD_ID_PATTERN, PLAYER_ID_PATTERN, ROOM_ID_PATTERN } from "./validation";
-import { normalizeGameHistory } from "./game-history";
 
 /**
  * Atomic game store.
@@ -28,8 +27,8 @@ import { normalizeGameHistory } from "./game-history";
  *   same transaction. A conflicting write is retried at most
  *   {@link MAX_UPDATE_RETRIES} times (six attempts in total) and then
  *   reported as a 409.
- * - `readGame` is a pure read: it never rewrites the document and never
- *   extends the idle expiry.
+ * - `readGame` is a pure read except for removing deprecated reveal history
+ *   through the same atomic update path. Cleanup never extends the idle expiry.
  * - Settlement runs through `updateGame`, so there is exactly one write path
  *   for game state.
  *
@@ -105,15 +104,15 @@ export type GameTransition = (state: ServerState) => ServerState | Promise<Serve
 export interface GameRepository {
   /** Creates a new room. An existing room is never overwritten. */
   createGame(input: CreateGameInput): Promise<ServerState>;
-  /** Reads a room without writing anything. */
+  /** Reads a room, atomically discarding deprecated history without extending TTL. */
   readGame(roomId: string): Promise<ServerState | null>;
   /** Applies a transition atomically and returns the new state. */
   updateGame(roomId: string, transition: GameTransition): Promise<ServerState>;
   /**
    * Reads a room and settles an overdue round through {@link updateGame}.
    *
-   * A read that has nothing to settle never writes and never extends the
-   * idle expiry.
+   * A read that has nothing to settle only writes when removing deprecated
+   * history; that cleanup preserves the existing idle expiry.
    */
   pollGame(roomId: string, playerId: string, now?: number): Promise<ServerState | null>;
 }
@@ -154,11 +153,12 @@ function canonicalJson(value: unknown): string {
     .join(",")}}`;
 }
 
-function parseState(raw: string): ServerState {
+function parseState(raw: string): { state: ServerState; hadHistory: boolean } {
   try {
-    const state = normalizeGameState(JSON.parse(raw) as unknown);
+    const parsed: unknown = JSON.parse(raw);
+    const state = normalizeGameState(parsed);
     if (!state) throw new Error("Invalid stored game state");
-    return state;
+    return { state, hadHistory: Object.prototype.hasOwnProperty.call(parsed, "history") };
   } catch {
     // A corrupt document is a storage problem, not a client problem.
     throw storageFailure();
@@ -288,7 +288,7 @@ function normalizeMessage(value: unknown): Message | null {
   return null;
 }
 
-/** Whitelists persisted room records, including older rooms without lobby presence. */
+/** Whitelists rooms, dropping the deprecated history field to preserve memory play. */
 export function normalizeGameState(value: unknown): ServerState | null {
   if (
     !isPlainRecord(value) ||
@@ -301,6 +301,7 @@ export function normalizeGameState(value: unknown): ServerState | null {
       "cardDeck",
       "publicCards",
       "messages",
+      // Accept only to discard legacy records; never return or persist this field.
       "history",
     ])
   ) {
@@ -309,9 +310,6 @@ export function normalizeGameState(value: unknown): ServerState | null {
   if (!Array.isArray(value.players) || !Array.isArray(value.messages)) return null;
   const players = value.players.map(normalizePlayer);
   const messages = value.messages.map(normalizeMessage);
-  const history = value.history === undefined ? undefined : normalizeGameHistory(
-    value.history, new Set(players.filter(player => player !== null).map(player => player.id)),
-  );
   const cardDeck = value.cardDeck === undefined ? undefined : normalizeCards(value.cardDeck, false);
   const publicCards = value.publicCards === undefined
     ? undefined
@@ -331,8 +329,7 @@ export function normalizeGameState(value: unknown): ServerState | null {
     players.every((player) => player !== null) &&
     messages.every((message) => message !== null) &&
     cardDeck !== null &&
-    publicCards !== null &&
-    history !== null
+    publicCards !== null
   ) {
     return {
       gameId: value.gameId,
@@ -343,7 +340,6 @@ export function normalizeGameState(value: unknown): ServerState | null {
       ...(cardDeck === undefined ? {} : { cardDeck }),
       ...(publicCards === undefined ? {} : { publicCards }),
       messages: messages as Message[],
-      ...(history === undefined ? {} : { history }),
     };
   }
   return null;
@@ -447,7 +443,16 @@ export class RedisGameRepository implements GameRepository {
     const client = await getRedis();
     const raw = await client.get(this.gameKey(roomId));
     if (raw === null) return null;
-    return parseState(raw);
+    const { state, hadHistory } = parseState(raw);
+    if (!hadHistory) return state;
+    // Re-read under WATCH: removing an old log must not overwrite a concurrent
+    // action or refresh expiry. Other room fields and normal pure reads stay intact.
+    try {
+      return await this.updateGame(roomId, current => current);
+    } catch (error) {
+      if (error instanceof NotFoundError) return null;
+      throw error;
+    }
   }
 
   async updateGame(roomId: string, transition: GameTransition): Promise<ServerState> {
@@ -462,7 +467,7 @@ export class RedisGameRepository implements GameRepository {
         const raw = await connection.client.get(key);
         if (raw === null) throw new NotFoundError("Game not found");
 
-        const current = parseState(raw);
+        const { state: current, hadHistory } = parseState(raw);
         // The transition may be asynchronous; awaiting it here keeps a
         // promise from being serialized as an empty document.
         const transitioned = await transition(structuredClone(current));
@@ -472,7 +477,8 @@ export class RedisGameRepository implements GameRepository {
         }
         const bounded = boundChat(next);
 
-        if (canonicalJson(bounded) === canonicalJson(current)) {
+        const unchanged = canonicalJson(bounded) === canonicalJson(current);
+        if (unchanged && !hadHistory) {
           // Nothing changed: skip the write so a read-only poll neither
           // rewrites the document nor extends its idle expiry.
           return current;
@@ -481,7 +487,7 @@ export class RedisGameRepository implements GameRepository {
         await connection.client
           .multi()
           .set(key, JSON.stringify(bounded), {
-            expiration: { type: "EX", value: this.ttlSeconds },
+            expiration: unchanged ? "KEEPTTL" : { type: "EX", value: this.ttlSeconds },
           })
           .exec();
         return bounded;

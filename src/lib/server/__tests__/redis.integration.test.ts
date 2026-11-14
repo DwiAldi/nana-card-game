@@ -11,7 +11,6 @@ import {
 import { ApiError, storageFailureMessage } from "@/lib/server/errors";
 import { ROOM_ID_PATTERN } from "@/lib/server/validation";
 import type { ServerState } from "@/types";
-import { appendGameEvent, createGameHistory, MAX_GAME_EVENTS } from "../game-history";
 import { toPublicState } from "../public-state";
 
 /**
@@ -130,6 +129,35 @@ afterAll(async () => {
 });
 
 describeWithRedis("redis game repository", () => {
+  it("removes legacy history from stored rooms on read without refreshing expiry", async () => {
+    const created = await repository.createGame({ hostPlayerId: HOST_ID, hostName: "Host" });
+    const legacy = { ...created, history: { sequence: 1, turn: 1, events: [
+      { type: "reveal", sequence: 1, turn: 1, timestamp: T0, actorPlayerId: HOST_ID, cardId: "11".repeat(12), number: 7 },
+    ] } };
+    await admin.set(gameKey(created.gameId), JSON.stringify(legacy), { expiration: { type: "PX", value: 20000 } });
+    const before = await ttlOf(created.gameId);
+    const clean = await repository.readGame(created.gameId);
+    expect(clean).toEqual(created);
+    const stored = JSON.parse((await admin.get(gameKey(created.gameId)))!);
+    expect(stored).not.toHaveProperty("history");
+    expect(stored).toEqual(created);
+    expect(await ttlOf(created.gameId)).toBeGreaterThan(0);
+    expect(await ttlOf(created.gameId)).toBeLessThanOrEqual(before);
+  });
+
+  it("legacy cleanup and a concurrent chat update do not overwrite each other", async () => {
+    const created = await repository.createGame({ hostPlayerId: HOST_ID, hostName: "Host" });
+    await admin.set(gameKey(created.gameId), JSON.stringify({ ...created, history: null }), { expiration: { type: "EX", value: 60 } });
+    await Promise.all([
+      repository.readGame(created.gameId),
+      repository.updateGame(created.gameId, state => applyGameAction(state, { type: "chat", message: "Keep this message" }, HOST_ID, T0)),
+    ]);
+    const stored = JSON.parse((await admin.get(gameKey(created.gameId)))!);
+    expect(stored).not.toHaveProperty("history");
+    expect(stored.messages).toHaveLength(1);
+    expect(stored.messages[0].content).toBe("Keep this message");
+  });
+
   it("does not mark the shared client terminal when an isolated reconnect exhausts", async () => {
     const shared = await getRedis();
     const isolated = await createIsolatedConnection();
@@ -412,10 +440,7 @@ describeWithRedis("redis game repository", () => {
     expect(revealedCards(afterReveals)).toHaveLength(3);
     expect(revealedCards(afterReveals).every((card) => card.number === 1)).toBe(true);
     expect(afterReveals?.gameSubStage).toBe("sub:settling");
-    const revealEvents = afterReveals?.history?.events.filter(event => event.type === "reveal");
-    expect(revealEvents).toHaveLength(3);
-    expect(new Set(revealEvents?.map(event => event.cardId)).size).toBe(3);
-    expect(afterReveals?.history?.events.map(event => event.sequence)).toEqual([1, 2, 3, 4, 5]);
+    expect(afterReveals).not.toHaveProperty("history");
 
     // Three polls race to settle the round.
     const settleAt = T0 + SETTLE_DELAY_MS + 1;
@@ -440,50 +465,19 @@ describeWithRedis("redis game repository", () => {
     expect(afterSettlement?.gameSubStage).toBe("sub:playing");
     // The round was concealed again after the settlement.
     expect(revealedCards(afterSettlement)).toHaveLength(0);
-    expect(afterSettlement?.history?.events.map(event => event.type)).toEqual([
-      "deal", "turn-changed", "reveal", "reveal", "reveal", "set-collected", "turn-changed",
-    ]);
-    expect(afterSettlement?.history?.sequence).toBe(7);
-    expect(afterSettlement?.history?.turn).toBe(2);
-    for (const state of settled) expect(state?.history).toEqual(afterSettlement?.history);
+    for (const state of settled) expect(state).not.toHaveProperty("history");
     if (!afterSettlement) throw new Error("Missing persisted room");
     const hostView = toPublicState(afterSettlement, HOST_ID);
     const guestView = toPublicState(afterSettlement, GUEST_ID);
     const reconnected = await repository.readGame(roomId);
     if (!reconnected) throw new Error("Missing reconnected snapshot");
-    expect(hostView.history).toEqual(guestView.history);
-    expect(toPublicState(reconnected, HOST_ID).history).toEqual(hostView.history);
+    expect(hostView).not.toHaveProperty("history");
+    expect(guestView).not.toHaveProperty("history");
+    expect(toPublicState(reconnected, HOST_ID)).toEqual(hostView);
     expect(await ttlOf(roomId)).toBeGreaterThan(0);
   });
 
-  it("preserves a capped history across storage and rejects corrupt event data", async () => {
-    const created = await repository.createGame({ hostPlayerId: HOST_ID, hostName: "Host" });
-    expect(created.history).toBeUndefined();
-    const updated = await repository.updateGame(created.gameId, state => {
-      state.history = createGameHistory();
-      for (let i = 0; i < MAX_GAME_EVENTS + 9; i++) {
-        appendGameEvent(state.history, { type: "turn-changed", playerId: HOST_ID }, T0);
-      }
-      return state;
-    });
-    const read = await repository.readGame(created.gameId);
-    expect(read?.history).toEqual(updated.history);
-    expect(read?.history?.events).toHaveLength(MAX_GAME_EVENTS);
-    expect(read?.history?.events[0].sequence).toBe(10);
-    expect(read?.history?.sequence).toBe(109);
-    const before = await admin.get(gameKey(created.gameId));
-    await expect(repository.updateGame(created.gameId, state => {
-      state.history!.events[0].sequence = 500;
-      return state;
-    })).rejects.toThrow();
-    expect(await admin.get(gameKey(created.gameId))).toBe(before);
-    const corrupted = JSON.parse(before!);
-    corrupted.history.events[0].secret = "must not deserialize";
-    await admin.set(gameKey(created.gameId), JSON.stringify(corrupted));
-    await expectStorageFailure(repository.readGame(created.gameId));
-  });
-
-  it("discards an aborted reveal event when its transaction retries a changed target", async () => {
+  it("discards an aborted reveal when its transaction retries a changed target", async () => {
     const created = await repository.createGame({ hostPlayerId: HOST_ID, hostName: "Host" });
     const roomId = created.gameId;
     await repository.updateGame(roomId, state => applyGameAction(state, { type: "join", name: "Guest" }, GUEST_ID, T0));
@@ -507,8 +501,7 @@ describeWithRedis("redis game repository", () => {
     } finally { release(); }
     await rejected;
     const after = await repository.readGame(roomId);
-    expect(after?.history?.events.map(event => event.type)).toEqual(["deal", "turn-changed", "reveal"]);
-    expect(after?.history?.sequence).toBe(3);
+    expect(after).not.toHaveProperty("history");
     expect(revealedCards(after)).toHaveLength(1);
   });
 
