@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import NanaCard from "@/components/NanaCard";
 import type { MultiplayerAction, PublicGameState, PublicPlayer } from "@/types";
 import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
@@ -13,6 +15,13 @@ import { GameTable } from "./GameTable";
 
 const renderCard = (card: ReactNode) =>
   render(<ChakraProvider value={defaultSystem}>{card}</ChakraProvider>);
+
+test("uses the approved local table texture with a solid-color fallback", () => {
+  const css = readFileSync(resolve("src/features/game-table/components/game-table.module.css"), "utf8");
+  const asset = readFileSync(resolve("public/img/table/nana-felt.webp"));
+  expect(asset.subarray(0, 4).toString()).toBe("RIFF");
+  expect(css).toMatch(/\.table\s*\{[^}]*--nana-night-felt[^}]*nana-felt\.webp/);
+});
 
 describe("NanaCard", () => {
   test("renders an actionable card as a named native button", () => {

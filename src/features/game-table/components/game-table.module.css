@@ -3,11 +3,7 @@
   width: 100%;
   overflow: clip;
   color: var(--nana-text);
-  background:
-    radial-gradient(circle at 50% 42%, rgb(29 97 75 / 96%), transparent 58%),
-    linear-gradient(135deg, rgb(255 255 255 / 2%) 25%, transparent 25%) 0 0 / 18px
-      18px,
-    var(--nana-night-felt);
+  background: var(--nana-night-felt) url("/img/table/nana-felt.webp") center / cover no-repeat;
 }
 
 .turnBar {

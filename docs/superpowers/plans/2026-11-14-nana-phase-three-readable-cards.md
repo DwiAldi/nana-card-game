@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Keep every opponent card back visible and show existing NANA face artwork, including on the Challenge Ribbon, across desktop, mobile, and 200% zoom.
+**Goal:** Give the table a restrained felt surface, keep every opponent card back visible, and show existing NANA face artwork, including on the Challenge Ribbon, across desktop, mobile, and 200% zoom.
 
 **Architecture:** Preserve the existing server projection and direct end-card reveal action. Render face artwork with the existing `NanaCard` component, and use CSS-contained hand scrolling rather than overlapping or shrinking cards. Do not change rules, events, lobby, or the running Docker container in this slice.
 
@@ -19,9 +19,45 @@ The Phase 2 home sample-card preview and the local bot screen are not part of th
 ## File structure
 
 - Modify `src/features/game-table/components/ChallengeRibbon.tsx`: display revealed face art through `NanaCard`, retain semantic card labels and three slots.
-- Modify `src/features/game-table/components/game-table.module.css`: readable opponent and viewer hand cards; rail-free scroll containment; responsive challenge slot/card sizing.
+- Modify `src/features/game-table/components/game-table.module.css`: approved table surface, readable opponent and viewer hand cards; rail-free scroll containment; responsive challenge slot/card sizing.
 - Modify `src/features/game-table/components/game-table.test.tsx`: red/green component assertions for artwork, hidden-value safety, and direct end-card actions.
+- Create `public/img/table/nana-felt.webp`: optimized export of the approved generated felt texture.
+- Create `docs/design/assets.md`: source prompt, model, generation date, approved use, output format and review notes.
 - Update `docs/deployment-verification.md` only after browser measurements are complete, recording widths and keyboard/zoom results.
+
+## Task 0: Approved felt background
+
+**Files:** `src/features/game-table/components/game-table.module.css`, `src/features/game-table/components/game-table.test.tsx`, `public/img/table/nana-felt.webp`, `docs/design/assets.md`
+
+- [x] **Step 1: Add a failing asset contract test in `game-table.test.tsx`.** Add `import { readFileSync } from "node:fs";` and `import { resolve } from "node:path";` near the other imports, then:
+
+```tsx
+test("uses the approved local table texture with a solid-color fallback", () => {
+  const css = readFileSync(resolve("src/features/game-table/components/game-table.module.css"), "utf8");
+  const asset = readFileSync(resolve("public/img/table/nana-felt.webp"));
+  expect(asset.subarray(0, 4).toString()).toBe("RIFF");
+  expect(css).toMatch(/\.table\s*\{[^}]*--nana-night-felt[^}]*nana-felt\.webp/);
+});
+```
+
+- [x] **Step 2: Run `npm run test:run -- src/features/game-table/components/game-table.test.tsx`.** Expected: FAIL because `nana-felt.webp` does not exist.
+- [x] **Step 3: Export the approved draft (`/tmp/opencode/nana-table-felt-draft.png`) to `public/img/table/nana-felt.webp` with ImageMagick `convert ... -quality 82 ...`.** Preserve its 1672 × 941 landscape dimensions and check `file` and `du -h` before committing; target less than 500 KB. If quality 82 exceeds the target, lower it to 76 and compare visually with the approved draft before acceptance.
+- [x] **Step 4: Replace `.table`'s decorative gradient/pattern with the approved image:**
+
+```css
+.table {
+  min-height: 100dvh;
+  width: 100%;
+  overflow: clip;
+  color: var(--nana-text);
+  background: var(--nana-night-felt) url("/img/table/nana-felt.webp") center / cover no-repeat;
+}
+```
+
+No baked-in UI, word or card belongs in the asset. Keep card, ribbon and HUD backgrounds opaque enough for text readability.
+- [x] **Step 5: Add `docs/design/assets.md` with the exact approved generation prompt, `openai/gpt-image-2`, generation date, draft path, optimized export path, intended gameplay-table use, crop/contrast review and whether artifact/text issues were found.** Keep this local in the repository; do not add it to the runtime UI.
+- [x] **Step 6: Re-run the focused test, lint and typecheck.** Expected: all pass; the browser contrast and responsive review follows in Task 3.
+- [ ] **Step 7: Commit only the test, CSS, asset, manifest, spec and plan updates:** `git add src/features/game-table/components/game-table.test.tsx src/features/game-table/components/game-table.module.css public/img/table/nana-felt.webp docs/design/assets.md docs/superpowers/specs/2026-11-14-nana-phase-three-gameplay-design.md docs/superpowers/plans/2026-11-14-nana-phase-three-readable-cards.md && git commit -m "Add NANA felt table background"`.
 
 ## Task 1: Render NANA faces in the Challenge Ribbon
 
