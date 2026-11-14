@@ -47,8 +47,8 @@ export function RoomLobby({
         </header>
         <p className={styles.feedback} role="status">{copyMessage}</p>
         <div className={styles.intro}>
-          <h1>Pull up a chair.</h1>
-          <p>The host deals when every guest is ready and connected.</p>
+          <h1>Waiting to start</h1>
+          <p>Guests select Ready. The host starts when everyone is ready and connected.</p>
         </div>
         <div className={styles.table} aria-label="Seats at the table">
           {getLobbySeats(state.players).map((player, index) => (
@@ -69,7 +69,6 @@ export function RoomLobby({
             </div>
           ))}
           <div className={styles.center} aria-hidden="true">
-            <span>TONIGHT&apos;S TABLE</span>
             <div className={styles.deck}>
               {[0, 1, 2].map((card) => (
                 <i key={card}><Image src="/img/nana/card_back.png" alt=""

@@ -18,6 +18,10 @@ describe("HomeScreen", () => {
 
   it("offers three clear modes without a playable demo blocking them", () => {
     render(<HomeScreen joinParam={null} />);
+    expect(screen.getByRole("heading", { level: 1, name: "NANA: a card-matching game" })).toBeDefined();
+    expect(screen.getByText("Play with 2–6 people or against bots.")).toBeDefined();
+    expect(screen.getByText("Tap a card to flip it.")).toBeDefined();
+    expect(screen.queryByText("ONE TABLE · ENDLESS SURPRISES")).toBeNull();
     expect(screen.getByRole("button", { name: /Play with friends/ })).toBeDefined();
     expect(screen.getByRole("button", { name: /Join with code/ })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: /Play against bots/ }));

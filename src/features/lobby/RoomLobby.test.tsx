@@ -26,6 +26,9 @@ describe("RoomLobby", () => {
 
   it("renders six seats and a host-only disabled Start with a persistent reason", () => {
     render(<RoomLobby state={state} onReady={vi.fn()} onStart={vi.fn()} actionPending={false} />);
+    expect(screen.getByRole("heading", { level: 1, name: "Waiting to start" })).toBeDefined();
+    expect(screen.getByText("Guests select Ready. The host starts when everyone is ready and connected.")).toBeDefined();
+    expect(screen.queryByText("TONIGHT'S TABLE")).toBeNull();
     expect(screen.getByText("Waiting for Maya to ready up.")).toBeDefined();
     expect((screen.getByRole("button", { name: "Start game" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getAllByText("Waiting for player")).toHaveLength(4);

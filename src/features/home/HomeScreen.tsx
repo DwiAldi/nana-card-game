@@ -69,9 +69,8 @@ export function HomeScreen({ joinParam }: { joinParam: string | null }) {
           </div>
         </header>
         <div className={styles.hero}>
-          <p className={styles.eyebrow}>ONE TABLE · ENDLESS SURPRISES</p>
-          <h1>Find the three. Keep the night.</h1>
-          <p>Invite friends or warm up against the bots.</p>
+          <h1>NANA: a card-matching game</h1>
+          <p>Play with 2–6 people or against bots.</p>
         </div>
         <div className={styles.tabletop}>
           <div className={styles.fan} aria-label="Sample cards">
@@ -91,7 +90,7 @@ export function HomeScreen({ joinParam }: { joinParam: string | null }) {
             ))}
           </div>
         </div>
-        <p className={styles.tip}>Tap a sample card, then choose how to play.</p>
+        <p className={styles.tip}>Tap a card to flip it.</p>
         <div className={styles.modes} aria-label="Choose a game mode">
           <button className={styles.primaryMode} type="button" onClick={() => choose("create")}
             aria-expanded={mode === "create"}>
