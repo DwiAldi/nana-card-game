@@ -307,11 +307,12 @@
 }
 
 .center > section:first-child li {
-  min-height: 3.25rem;
+  width: clamp(44px, 6vw, 68px);
+  aspect-ratio: 163 / 249;
+  justify-self: center;
   display: grid;
   place-items: center;
   color: var(--nana-ink);
-  font: 800 1.4rem/1 var(--font-display, "Bricolage Grotesque", sans-serif);
   background: rgb(24 33 30 / 6%);
   border: 2px dashed rgb(24 33 30 / 38%);
   border-radius: 0.65rem;

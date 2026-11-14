@@ -1,3 +1,4 @@
+import NanaCard from "@/components/NanaCard";
 import type { TableStatus } from "../model/game-table-view";
 
 interface ChallengeCard {
@@ -29,7 +30,18 @@ export function ChallengeRibbon({ cards, status }: ChallengeRibbonProps) {
               key={card?.id ?? `empty-${index}`}
               aria-label={card ? `Card ${card.number}` : `Empty slot ${index + 1}`}
             >
-              {card?.number ?? ""}
+              {card ? (
+                <NanaCard
+                  cardId={card.id}
+                  number={card.number}
+                  isRevealed
+                  interactive={false}
+                  label={`Revealed card ${card.number}`}
+                  onClick={() => undefined}
+                  w="100%"
+                  h="100%"
+                />
+              ) : null}
             </li>
           );
         })}

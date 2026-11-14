@@ -139,8 +139,8 @@ describe("TurnHud", () => {
 });
 
 describe("ChallengeRibbon", () => {
-  test("renders three challenge slots and settling feedback", () => {
-    render(
+  test("shows revealed card artwork without a separate numeral", () => {
+    const { container } = renderCard(
       <ChallengeRibbon
         cards={[{ id: "a", number: 7 }]}
         status="settling"
@@ -149,7 +149,11 @@ describe("ChallengeRibbon", () => {
 
     expect(screen.getByText("Checking the challenge…")).toBeDefined();
     expect(screen.getAllByTestId("challenge-slot")).toHaveLength(3);
-    expect(screen.getByText("7")).toBeDefined();
+    const slot = screen.getAllByTestId("challenge-slot")[0];
+    expect(slot.getAttribute("aria-label")).toBe("Card 7");
+    expect(slot.querySelector('img[src="/img/nana/card_7.png"]')).not.toBeNull();
+    expect(slot.textContent).toBe("");
+    expect(container.querySelectorAll('img[src="/img/nana/card_7.png"]')).toHaveLength(1);
   });
 });
 
@@ -404,9 +408,7 @@ describe("GameTable", () => {
       </ChakraProvider>,
     );
 
-    expect(screen.getByLabelText("Current challenge cards").textContent).toBe(
-      "7",
-    );
+    expect(screen.getByLabelText("Current challenge cards").querySelectorAll('img[src="/img/nana/card_7.png"]')).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Select Maya" })).toBeNull();
   });
 
@@ -436,7 +438,7 @@ describe("GameTable", () => {
               player("me", 1),
               player("maya", 2, {
                 isPlaying: false,
-                hand: [{ id: "maya-1", isRevealed: true, number: 7 }],
+                 hand: [{ id: "maya-1", isRevealed: true, number: 3 }],
               }),
               player("noah", 3, { isPlaying: false }),
               player("zara", 4, { isPlaying: false }),
@@ -451,7 +453,8 @@ describe("GameTable", () => {
 
     await waitFor(() => {
       const ribbon = screen.getByLabelText("Current challenge cards");
-      expect(ribbon.textContent).toBe("77");
+      expect(Array.from(ribbon.querySelectorAll('img[src^="/img/nana/card_"]:not([src$="card_back.png"])'), (image) => image.getAttribute("src")))
+        .toEqual(["/img/nana/card_7.png", "/img/nana/card_3.png"]);
     });
 
     rerender(
