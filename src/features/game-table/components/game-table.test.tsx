@@ -216,6 +216,29 @@ describe("PlayerSeat", () => {
     expect(screen.queryByRole("button", { name: /Reveal Maya/ })).toBeNull();
   });
 
+  test("keeps ten hidden opponent cards as separate complete backs", () => {
+    const hand = Array.from({ length: 10 }, (_, index) => ({
+      id: `hidden-${index}`,
+      isRevealed: false as const,
+    }));
+    const { container } = renderCard(
+      <PlayerSeat
+        player={{ ...player, id: "maya", name: "Maya", isPlaying: false, hand }}
+        position="north"
+        isViewer={false}
+        canReveal
+        revealPending={false}
+        onReveal={() => undefined}
+      />,
+    );
+    const handElement = screen.getByLabelText("Maya's hand");
+    expect(handElement.querySelectorAll('[role="img"], button')).toHaveLength(10);
+    expect(handElement.querySelectorAll('img[src="/img/nana/card_back.png"]')).toHaveLength(10);
+    expect(container.querySelector('img[src="/img/nana/card_7.png"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Reveal Maya's lowest card" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Reveal Maya's highest card" })).toBeDefined();
+  });
+
   test("only the two hidden edge cards act; pending action disables both", () => {
     const onReveal = vi.fn();
     renderCard(

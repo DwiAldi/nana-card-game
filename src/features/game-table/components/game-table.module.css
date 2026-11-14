@@ -94,41 +94,26 @@
 }
 
 .board [data-player-hand] {
-  min-height: 2.9rem;
   display: flex;
+  justify-content: flex-start;
   align-items: flex-end;
-  justify-content: center;
+  gap: 0.25rem;
   width: 100%;
+  min-height: 4.5rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.3rem 0.2rem 0.6rem;
+  scrollbar-color: var(--nana-turn-gold) var(--nana-night-felt);
+  scrollbar-width: thin;
+  scroll-padding-inline: 0.25rem;
 }
 
-/*
- * Keep every card at least 44px wide. Full hands overlap like a dealt fan
- * rather than shrinking their middle cards into illegible slivers.
- * The 317 / 486 ratio matches the source artwork.
- */
 .handCard {
   position: relative;
-  --card-width: clamp(44px, calc(100% / var(--hand-count)), 64px);
-  flex: 0 0 var(--card-width);
-  aspect-ratio: 317 / 486;
-  filter: drop-shadow(0 0.15rem 0.12rem rgb(0 0 0 / 50%))
-    drop-shadow(0 0.5rem 0.4rem rgb(0 0 0 / 22%));
-}
-
-.handCard + .handCard {
-  margin-inline-start: clamp(
-    -24px,
-    calc((100% - var(--hand-count) * var(--card-width)) / (var(--hand-count) - 1)),
-    0px
-  );
-}
-
-.handCard:first-child {
-  transform: rotate(-3deg) translateY(2px);
-}
-
-.handCard:last-child {
-  transform: rotate(3deg) translateY(2px);
+  flex: 0 0 44px;
+  width: 44px;
+  aspect-ratio: 163 / 249;
+  filter: drop-shadow(0 0.25rem 0.2rem rgb(0 0 0 / 35%));
 }
 
 .handCard:has(button) {
@@ -410,18 +395,10 @@
     background: var(--nana-surface-raised);
   }
 
-  .board [data-player-hand] {
-    justify-content: flex-start;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .center > section:first-child {
-    transform: none;
-  }
-
-  .handCard:first-child,
-  .handCard:last-child {
     transform: none;
   }
 
