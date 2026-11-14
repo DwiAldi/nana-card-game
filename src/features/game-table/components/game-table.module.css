@@ -95,34 +95,36 @@
 
 .board [data-player-hand] {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-start;
   align-items: flex-end;
-  gap: 0.25rem;
+  gap: 10px 4px;
   width: 100%;
   min-height: 4.5rem;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding: 0.3rem 0.2rem 0.6rem;
-  scrollbar-color: var(--nana-turn-gold) var(--nana-night-felt);
-  scrollbar-width: thin;
-  scroll-padding-inline: 0.25rem;
+  overflow: visible;
+  padding: 6px;
+}
+
+.board [data-player-hand][data-measured] {
+  position: relative;
+  display: block;
+}
+
+.board [data-player-hand][data-measured] .handCard {
+  position: absolute;
 }
 
 .handCard {
   position: relative;
   flex: 0 0 44px;
   width: 44px;
+  height: calc(44px * 249 / 163);
   aspect-ratio: 163 / 249;
   filter: drop-shadow(0 0.25rem 0.2rem rgb(0 0 0 / 35%));
 }
 
-.handCard:has(button) {
-  z-index: 2;
-}
-
 .handCard:has(button):hover,
 .handCard:has(button):focus-within {
-  z-index: 3;
   filter: drop-shadow(0 0 0.25rem var(--nana-turn-gold))
     drop-shadow(0 0.65rem 0.55rem rgb(0 0 0 / 45%));
 }

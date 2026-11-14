@@ -1,6 +1,7 @@
 import NanaCard from "@/components/NanaCard";
 import type { PublicCard, PublicPlayer } from "@/types";
-import type { CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { layoutHand } from "../model/hand-layout";
 import type { SeatPosition } from "../model/seat-layout";
 import styles from "./game-table.module.css";
 
@@ -57,6 +58,23 @@ export function PlayerSeat({
   const highestId = hidden.length > 1 ? hidden[hidden.length - 1].id : undefined;
   const soleCard = hidden.length === 1;
   const canRevealHand = canReveal && hidden.length > 0;
+  const handElement = useRef<HTMLDivElement>(null);
+  const [handWidth, setHandWidth] = useState(0);
+  useEffect(() => {
+    const element = handElement.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setHandWidth(entry.contentRect.width);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const layout = handWidth > 0 ? layoutHand(hand.length, handWidth,
+    hand.flatMap((card, index) => card.id === lowestId || card.id === highestId ? [index] : [])) : null;
+  const cardPosition = (index: number): CSSProperties | undefined => layout ? {
+    left: layout.positions[index].left + 6,
+    top: layout.positions[index].top + 6,
+  } : undefined;
 
   const cardLabel = (card: PublicCard) => {
     const face = isViewer || card.isRevealed;
@@ -123,11 +141,13 @@ export function PlayerSeat({
 
       <div
         className={styles.hand}
+        ref={handElement}
         aria-label={`${player.name}'s hand`}
         data-player-hand
-        style={{ "--hand-count": hand.length } as CSSProperties}
+        data-measured={layout ? "true" : undefined}
+        style={{ "--hand-count": hand.length, ...(layout ? { height: layout.height + 12 } : {}) } as CSSProperties}
       >
-        {hand.map((card) => {
+        {hand.map((card, index) => {
           const showFace = isViewer || card.isRevealed;
           const isLow = canRevealHand && card.id === lowestId;
           const isHigh = canRevealHand && card.id === highestId;
@@ -140,7 +160,7 @@ export function PlayerSeat({
               : `${player.name}'s ${minMax === "min" ? "lowest" : "highest"} card`;
 
             return (
-              <span className={styles.handCard} key={card.id}>
+              <span className={styles.handCard} key={card.id} style={cardPosition(index)}>
                 <NanaCard
                   cardId={card.id}
                   number={card.number}
@@ -160,7 +180,7 @@ export function PlayerSeat({
           }
 
           return (
-            <span className={styles.handCard} key={card.id}>
+            <span className={styles.handCard} key={card.id} style={cardPosition(index)}>
               <NanaCard
                 cardId={card.id}
                 number={card.number}

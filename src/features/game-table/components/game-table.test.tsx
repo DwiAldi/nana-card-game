@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import NanaCard from "@/components/NanaCard";
 import type { MultiplayerAction, PublicGameState, PublicPlayer } from "@/types";
 import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, test, vi } from "vitest";
 import { ChallengeRibbon } from "./ChallengeRibbon";
@@ -230,7 +230,7 @@ describe("PlayerSeat", () => {
     expect(screen.queryByRole("button", { name: /Reveal Maya/ })).toBeNull();
   });
 
-  test("keeps ten hidden opponent cards as separate complete backs", () => {
+  test("keeps ten hidden opponent cards as distinct backs", () => {
     const hand = Array.from({ length: 10 }, (_, index) => ({
       id: `hidden-${index}`,
       isRevealed: false as const,
@@ -251,6 +251,31 @@ describe("PlayerSeat", () => {
     expect(container.querySelector('img[src="/img/nana/card_7.png"]')).toBeNull();
     expect(screen.getByRole("button", { name: "Reveal Maya's lowest card" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Reveal Maya's highest card" })).toBeDefined();
+  });
+
+  test("reflows the same card nodes when the hand width changes", () => {
+    let resize!: (entries: { contentRect: { width: number } }[]) => void;
+    const disconnect = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: typeof resize) { resize = callback; }
+      observe() {}
+      disconnect() { disconnect(); }
+    });
+    const hand = Array.from({ length: 10 }, (_, i) => ({ id: `own-${i}`, number: i + 1, isRevealed: false as const }));
+    const { unmount } = renderCard(<PlayerSeat player={{ ...player, hand }} position="south" isViewer canReveal revealPending={false} onReveal={() => undefined} />);
+    const element = screen.getByLabelText("Aldi's hand");
+    const images = [...element.querySelectorAll("img")];
+    act(() => resize([{ contentRect: { width: 310 } }]));
+    expect(element.getAttribute("data-measured")).toBe("true");
+    const last = element.lastElementChild as HTMLElement;
+    expect(last.style.top).toBe("6px");
+    act(() => resize([{ contentRect: { width: 150 } }]));
+    expect(parseFloat(last.style.top)).toBeGreaterThan(70);
+    expect([...element.querySelectorAll("img")]).toEqual(images);
+    unmount();
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(images).toHaveLength(20);
+    vi.unstubAllGlobals();
   });
 
   test("only the two hidden edge cards act; pending action disables both", () => {
