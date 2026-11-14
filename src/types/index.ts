@@ -10,6 +10,8 @@ export interface ServerState {
   cardDeck?: Card[];
   publicCards?: Card[];
   messages: Message[];
+  /** Absent in legacy rooms until a trustworthy turn boundary is reached. */
+  history?: GameHistory;
 }
 
 export interface Player {
@@ -84,6 +86,8 @@ export interface PublicGameState {
   players: PublicPlayer[];
   publicCards: PublicCard[];
   messages: Message[];
+  /** Server-confirmed public facts; absent means historical order is unknown. */
+  history?: GameHistory;
 }
 
 export type MultiplayerAction =
@@ -103,3 +107,4 @@ export interface Message {
   timestamp: number;
   content: string;
 }
+import type { GameHistory } from "./game-events";
