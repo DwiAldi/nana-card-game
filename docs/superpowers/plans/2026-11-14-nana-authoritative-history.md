@@ -10,10 +10,10 @@
 
 ## Steps
 
-- [ ] Define and test history contract, bounded append, validation, and projection.
-- [ ] Record and test engine deal/reveal/collection/failure/turn/end events.
-- [ ] Wire and test strict persistence validation and viewer-independent public projection.
-- [ ] Verify atomic retry/settlement behavior with disposable Redis; run full checks and record evidence.
+- [x] Define and test history contract, bounded append, validation, and projection.
+- [x] Record and test engine deal/reveal/collection/failure/turn/end events.
+- [x] Wire and test strict persistence validation and viewer-independent public projection.
+- [x] Verify atomic retry/settlement behavior with disposable Redis; run full checks and record evidence.
 
 ## Contract and files
 
