@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import type { PublicGameState } from "@/types";
 import { getLobbySeats, initials, lobbyDeal, publicStartBlocker } from "./lobby-view";
 import styles from "./lobby.module.css";
@@ -69,7 +70,12 @@ export function RoomLobby({
           ))}
           <div className={styles.center} aria-hidden="true">
             <span>TONIGHT&apos;S TABLE</span>
-            <div className={styles.deck}><i>✳</i><i>✳</i><i>✳</i></div>
+            <div className={styles.deck}>
+              {[0, 1, 2].map((card) => (
+                <i key={card}><Image src="/img/nana/card_back.png" alt=""
+                  width={165} height={249} unoptimized className={styles.cardBack} /></i>
+              ))}
+            </div>
             <small>{state.players.length} {state.players.length === 1 ? "player" : "players"} · waiting to deal</small>
           </div>
         </div>

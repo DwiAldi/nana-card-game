@@ -17,6 +17,13 @@ const state: PublicGameState = {
 };
 
 describe("RoomLobby", () => {
+  it("shows the NANA card back on all three decorative center cards", () => {
+    const { container } = render(<RoomLobby state={state} onReady={vi.fn()} onStart={vi.fn()} actionPending={false} />);
+    const backs = container.querySelectorAll('img[src="/img/nana/card_back.png"]');
+    expect(backs).toHaveLength(3);
+    for (const back of backs) expect(back.getAttribute("alt")).toBe("");
+  });
+
   it("renders six seats and a host-only disabled Start with a persistent reason", () => {
     render(<RoomLobby state={state} onReady={vi.fn()} onStart={vi.fn()} actionPending={false} />);
     expect(screen.getByText("Waiting for Maya to ready up.")).toBeDefined();
