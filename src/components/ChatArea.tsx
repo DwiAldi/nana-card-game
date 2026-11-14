@@ -1,119 +1,62 @@
 "use client";
 
-import React, { useState } from "react";
-import {
-  InputGroup,
-  Input,
-  Box,
-  Text,
-  Icon,
-} from "@chakra-ui/react";
-import { MultiplayerAction, Message } from "@/types";
-import { motion, useAnimate } from "framer-motion";
-import {
-  RiSendPlaneFill,
-  RiArrowDownSFill,
-  RiArrowUpSFill,
-} from "react-icons/ri";
+import { useState } from "react";
+import type { MultiplayerAction, Message } from "@/types";
+import styles from "./chat-area.module.css";
 
-const toHHSS = (timestamp: number) => {
-  return new Date(timestamp).toLocaleTimeString("en-US", {
+const toHHSS = (timestamp: number) =>
+  new Date(timestamp).toLocaleTimeString("en-US", {
     hour12: false,
     hour: "2-digit",
     minute: "2-digit",
   });
-};
 
-const ChatArea = ({
-  messages,
-  act,
-  disabled = false,
-}: {
+export default function ChatArea({ messages, act, disabled = false }: {
   messages: Message[];
   act: (action: MultiplayerAction, data?: unknown) => void;
   disabled?: boolean;
-}) => {
-  const [message, setMessage] = useState<string>("");
-  const [isCollapsed, setIsCollapsed] = useState<boolean>(true);
-  const [animateRef, animate] = useAnimate();
-
-  const onClick = () => {
-    animate(animateRef.current, { y: isCollapsed ? 128 : 24 });
-    setIsCollapsed((prev) => !prev);
-  };
-
+}) {
+  const [message, setMessage] = useState("");
   const sendMessage = () => {
-    if (message && message !== "") {
-      act("chat", { message: message });
-      setMessage("");
-    }
+    if (disabled || !message.trim()) return;
+    act("chat", { message });
+    setMessage("");
   };
 
   return (
-    <motion.div initial={{ y: 24 }} ref={animateRef}>
-      <Box
-        // The panel is fluid on a phone and keeps its 320px width from the
-        // lg breakpoint up, so it never reaches past the viewport.
-        w={{ base: "calc(100% - 16px)", lg: "320px" }}
-        maxWidth="320px"
-        padding="4px"
-        border="1px solid white"
-        borderRadius="8px"
-        position="relative"
-        bgColor="gray.700"
-        paddingBottom="24px"
-      >
-        <button
-          style={{
-            position: "absolute",
-            top: "4px",
-            right: "4px",
-            width: "120px",
-            display: "flex",
-            justifyContent: "flex-end",
+    <section className={styles.chat} aria-label="Room chat">
+      <h2>Room chat</h2>
+      <div className={styles.messages} role="log" aria-label="Messages" tabIndex={0}>
+        {messages.length === 0 ? (
+          <p className={styles.empty}>No messages yet. Say hello!</p>
+        ) : messages.map((item, index) => (
+          <p key={`${item.timestamp}-${index}`}>
+            <time>{toHHSS(item.timestamp)}</time>{" "}
+            <strong>{item.playerName}:</strong> {item.content}
+          </p>
+        ))}
+      </div>
+      <form className={styles.composer} onSubmit={(event) => {
+        event.preventDefault();
+        sendMessage();
+      }}>
+        <input
+          aria-label="Message"
+          placeholder="Send a message…"
+          value={message}
+          maxLength={500}
+          onChange={(event) => setMessage(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              sendMessage();
+            }
           }}
-          onClick={() => onClick()}
-        >
-          <Icon
-            w="24px"
-            h="24px"
-            color="white"
-            as={isCollapsed ? RiArrowDownSFill : RiArrowUpSFill}
-          />
-        </button>
-        <Box h={"96px"} overflow="scroll">
-          {messages.map((m: Message) => (
-            <Text
-              color="white"
-              key={m.timestamp}
-            >{`[${toHHSS(m.timestamp)}] ${m.playerName}: ${m.content}`}</Text>
-          ))}
-        </Box>
-        <InputGroup
-          endElement={
-            <button onClick={sendMessage} aria-label="Send message" disabled={disabled}>
-              <Icon w="16px" h="16px" color="white" as={RiSendPlaneFill} />
-            </button>
-          }
-        >
-          <Input
-            size="sm"
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            color="white"
-            placeholder="send message"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                sendMessage();
-              }
-            }}
-            enterKeyHint="send"
-            disabled={disabled}
-          />
-        </InputGroup>
-      </Box>
-    </motion.div>
+          enterKeyHint="send"
+          disabled={disabled}
+        />
+        <button type="submit" aria-label="Send message" disabled={disabled || !message.trim()}>Send</button>
+      </form>
+    </section>
   );
-};
-
-export default ChatArea;
+}

@@ -73,7 +73,8 @@
 html,
 body {
   max-width: 100vw;
-  overflow-x: hidden;
+  /* Clip horizontal spill without turning body into a second vertical scroller. */
+  overflow-x: clip;
   /* The felt reaches the edges of the viewport: no white canvas around the
      table while the app boots or behind a short page. */
   background: var(--nana-night-felt);

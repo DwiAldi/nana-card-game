@@ -103,6 +103,7 @@ const NanaCard = ({
   const [rotateYaxis, setRotateYaxis] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   const showFace = isRevealed && number !== undefined;
+  const [initiallyFaceUp] = useState(showFace);
   const reducedMotion = useReducedMotion();
 
   const handleMouseMove = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -135,15 +136,12 @@ const NanaCard = ({
   }, [dx, dy, reducedMotion, rotateXaxis, rotateYaxis]);
 
   const cardTransition: Transition = reducedMotion
-    ? { duration: 0.15, ease: "linear" }
+    ? { duration: 0 }
     : spring;
 
   const cardBody = (
     <motion.div
       ref={ref}
-      whileHover={reducedMotion || disabled || !interactive ? undefined : { scale: 1.04 }}
-      onMouseMove={reducedMotion ? undefined : handleMouseMove}
-      onMouseLeave={reducedMotion ? undefined : handleMouseEnd}
       transition={cardTransition}
       style={{
         width: "100%",
@@ -161,6 +159,7 @@ const NanaCard = ({
         }}
       >
         <motion.div
+          initial={false}
           animate={{ rotateY: showFace ? -180 : 0 }}
           transition={cardTransition}
           style={{
@@ -175,7 +174,7 @@ const NanaCard = ({
         </motion.div>
         {showFace && (
           <motion.div
-            initial={{ rotateY: reducedMotion ? 0 : 180 }}
+            initial={initiallyFaceUp || reducedMotion ? false : { rotateY: 180 }}
             animate={{ rotateY: 0 }}
             transition={cardTransition}
             style={{
@@ -204,34 +203,33 @@ const NanaCard = ({
     borderRadius: "12px",
     background: "transparent",
     padding: 0,
+    position: "relative",
   };
 
-  if (interactive) {
-    return (
-      <motion.button
-        type="button"
-        layoutId={cardId}
-        aria-label={label}
-        aria-pressed={selected}
-        disabled={disabled}
-        onClick={() => onClick(cardId)}
-        transition={cardTransition}
-        style={wrapperStyle}
-      >
-        {cardBody}
-      </motion.button>
-    );
-  }
-
+  // Keep the artwork subtree mounted when a card gains/loses its action.
+  // Shared layout IDs are intentionally absent: the Ribbon is a simultaneous
+  // copy of the same physical card, not a destination for layout travel.
   return (
     <motion.div
-      layoutId={cardId}
-      role="img"
-      aria-label={label}
+      role={interactive ? undefined : "img"}
+      aria-label={interactive ? undefined : label}
+      whileHover={reducedMotion || disabled || !interactive ? undefined : { scale: 1.04 }}
+      onMouseMove={reducedMotion || disabled || !interactive ? undefined : handleMouseMove}
+      onMouseLeave={handleMouseEnd}
       transition={cardTransition}
       style={wrapperStyle}
     >
       {cardBody}
+      {interactive && (
+        <button
+          type="button"
+          aria-label={label}
+          aria-pressed={selected}
+          disabled={disabled}
+          onClick={() => onClick(cardId)}
+          style={{ position: "absolute", inset: 0, zIndex: 4, width: "100%", height: "100%", border: 0, borderRadius: "inherit", background: "transparent", cursor: "inherit" }}
+        />
+      )}
     </motion.div>
   );
 };

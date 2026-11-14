@@ -24,6 +24,20 @@ test("uses the approved local table texture with a solid-color fallback", () => 
 });
 
 describe("NanaCard", () => {
+  test("keeps the face mounted when a reveal changes action availability", () => {
+    const props = { cardId: "own-7", number: 7, isRevealed: true, w: "44px", h: "68px", label: "Your card 7", onClick: () => undefined };
+    const { container, rerender } = renderCard(<NanaCard {...props} interactive />);
+    const face = container.querySelector('img[src="/img/nana/card_7.png"]');
+    rerender(<ChakraProvider value={defaultSystem}><NanaCard {...props} interactive={false} /></ChakraProvider>);
+    expect(container.querySelector('img[src="/img/nana/card_7.png"]')).toBe(face);
+  });
+
+  test("renders an already-known face without an entrance flip", () => {
+    const { container } = renderCard(<NanaCard cardId="known" number={7} isRevealed interactive={false} w="44px" h="68px" label="Known card 7" onClick={() => undefined} />);
+    const faceLayer = container.querySelector('img[src="/img/nana/card_7.png"]')?.parentElement?.parentElement;
+    expect(faceLayer?.style.transform ?? "").not.toContain("180deg");
+  });
+
   test("renders an actionable card as a named native button", () => {
     const onClick = vi.fn();
 

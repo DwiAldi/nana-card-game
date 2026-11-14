@@ -1,0 +1,52 @@
+.chat {
+  width: min(100%, 34rem);
+  min-width: 0;
+  margin: 0 auto;
+  padding: 0.85rem;
+  color: var(--nana-text);
+  background: var(--nana-surface-raised);
+  border: 1px solid var(--nana-border);
+  border-radius: 0.85rem;
+}
+
+.chat h2 { margin: 0 0 0.65rem; font-size: 1rem; }
+
+.messages {
+  max-height: 8rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: var(--nana-turn-gold) var(--nana-night-felt);
+  padding: 0.25rem;
+  margin-bottom: 0.65rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.messages p + p { margin-top: 0.45rem; }
+.messages time, .empty { color: var(--nana-text-muted); }
+.messages time { font-variant-numeric: tabular-nums; }
+
+.composer { display: flex; gap: 0.5rem; }
+.composer input {
+  min-width: 0;
+  flex: 1;
+  padding: 0.55rem 0.65rem;
+  color: var(--nana-text);
+  background: var(--nana-night-felt);
+  border: 1px solid var(--nana-border);
+  border-radius: 0.4rem;
+}
+.composer input::placeholder { color: var(--nana-text-muted); }
+.composer button {
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  color: var(--nana-ink);
+  background: var(--nana-turn-gold);
+  border: 0;
+  border-radius: 0.4rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.composer :disabled { opacity: 0.6; cursor: not-allowed; }

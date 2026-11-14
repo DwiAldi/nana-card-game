@@ -13,6 +13,6 @@ Address the three issues visible in the owner's gameplay screenshot without chan
 ## Verification
 
 - Reproduce the reported scrollbars and unwanted flips in a disposable local match before changing behavior. Check DOM scroll containers and card mount/animation transitions, not only screenshots. Add focused regressions for the identified root causes.
-- Check chat with no messages and long messages; test keyboard expand/collapse, composer, and message-list scrolling. Verify one page scrollbar at desktop and mobile widths with no horizontal page overflow.
+- Check chat with no messages and long messages; test keyboard composer and message-list scrolling. Verify one page scrollbar at desktop and mobile widths with no horizontal page overflow.
 - Inspect two- and six-player matches at 390, 768, 1024, and 1440px, reduced motion, and an effective-width reflow check. Confirm no oval, no incidental viewer-hand flip, selected card face and Ribbon art, opponent privacy, and unchanged end-card focus behavior.
 - Run tests, lint, typecheck, and production build. Document any browser checks that remain unverified. Do not rebuild/restart Docker or publish anything without explicit permission.

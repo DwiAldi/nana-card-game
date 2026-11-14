@@ -252,9 +252,6 @@
   align-items: center;
   justify-content: center;
   gap: 1rem;
-  border: 1px solid rgb(255 244 214 / 24%);
-  border-radius: 48% 52% 46% 54% / 52% 48% 54% 46%;
-  box-shadow: inset 0 0 3rem rgb(0 0 0 / 14%);
 }
 
 .viewerDock {
