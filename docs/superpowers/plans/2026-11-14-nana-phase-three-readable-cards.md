@@ -57,7 +57,7 @@ test("uses the approved local table texture with a solid-color fallback", () => 
 No baked-in UI, word or card belongs in the asset. Keep card, ribbon and HUD backgrounds opaque enough for text readability.
 - [x] **Step 5: Add `docs/design/assets.md` with the exact approved generation prompt, `openai/gpt-image-2`, generation date, draft path, optimized export path, intended gameplay-table use, crop/contrast review and whether artifact/text issues were found.** Keep this local in the repository; do not add it to the runtime UI.
 - [x] **Step 6: Re-run the focused test, lint and typecheck.** Expected: all pass; the browser contrast and responsive review follows in Task 3.
-- [ ] **Step 7: Commit only the test, CSS, asset, manifest, spec and plan updates:** `git add src/features/game-table/components/game-table.test.tsx src/features/game-table/components/game-table.module.css public/img/table/nana-felt.webp docs/design/assets.md docs/superpowers/specs/2026-11-14-nana-phase-three-gameplay-design.md docs/superpowers/plans/2026-11-14-nana-phase-three-readable-cards.md && git commit -m "Add NANA felt table background"`.
+- [x] **Step 7: Commit only the test, CSS, asset, manifest, spec and plan updates:** `git add src/features/game-table/components/game-table.test.tsx src/features/game-table/components/game-table.module.css public/img/table/nana-felt.webp docs/design/assets.md docs/superpowers/specs/2026-11-14-nana-phase-three-gameplay-design.md docs/superpowers/plans/2026-11-14-nana-phase-three-readable-cards.md && git commit -m "Add NANA felt table background"`.
 
 ## Task 1: Render NANA faces in the Challenge Ribbon
 
