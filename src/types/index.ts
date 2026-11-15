@@ -106,6 +106,9 @@ export interface PublicGameState {
 }
 
 export type MultiplayerAction =
+  | "substitute-bot"
+  | "request-control"
+  | "remove-seat"
   | "start"
   | "ready"
   | "rematch-ready"

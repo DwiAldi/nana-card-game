@@ -106,6 +106,44 @@ describe("round results", () => {
 });
 
 describe("rematch consent", () => {
+  test("bots auto-ready but the connected human host must explicitly consent", () => {
+    let state = finish(); state.players[1].recovery!.controller = "bot"; state.players[1].lastSeenAt = 0;
+    expect(() => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, deps)).toThrow(/ready/);
+    state = vote(state, HOST);
+    const next = applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, deps);
+    expect(next.roundNumber).toBe(2); expect(next.players[1].recovery!.controller).toBe("bot");
+  });
+  test("pending returns resolve before readiness gates and clear their previous vote", () => {
+    const state = vote(vote(finish(), HOST), GUEST);
+    state.players[1].recovery = { controller: "bot", controlRevision: 4, returnRequested: true, excluded: false };
+    const before = structuredClone(state);
+    expect(() => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, deps)).toThrow(/ready/);
+    expect(state).toEqual(before);
+  });
+  test.each([1, 2, 6])("fresh deal supports exactly %i participating seats after exclusions", count => {
+    const state = vote(finish(), HOST);
+    state.players[1].recovery!.excluded = count !== 6;
+    if (count === 6) state.players[1].recovery!.controller = "bot";
+    state.players[1].wins = 5; state.players[1].isWinner = true;
+    state.players[0].isWinner = false;
+    state.roundResult = { roundNumber: 1, winnerId: GUEST, reason: "sevens" };
+    for (let seat = 3; seat < (count === 6 ? 7 : count + 2); seat++) state.players.push({ ...structuredClone(state.players[0]), id: `player-${seat}`, seat, isHost: false, isWinner: false, recovery: { controller: "bot", controlRevision: 0, excluded: false, returnRequested: false }, rematchReady: false });
+    const before = structuredClone(state); let generated = 0;
+    const counted = { ...deps, generateCardId: () => { generated++; return card(1).id; } };
+    const start = () => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, counted);
+    if (count === 1) { expect(start).toThrow(/two|2/); expect(generated).toBe(0); }
+    else {
+      const next = start();
+      expect(next.players).toHaveLength(count); expect(next.players.map(p => p.seat)).toEqual(count === 6 ? [1, 2, 3, 4, 5, 6] : [1, ...Array.from({ length: count - 1 }, (_, i) => i + 3)]);
+      expect(next.players[0].wins).toBe(state.players[0].wins); expect(next.messages).toEqual(state.messages);
+      expect(next.roundResult).toBeUndefined(); expect(next.roundNumber).toBe(2);
+      expect(generated).toBe(next.players.flatMap(p => p.hand).length + next.publicCards!.length);
+      expect(() => applyGameAction(next, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, counted)).toThrow();
+      expect(generated).toBe(next.players.flatMap(p => p.hand).length + next.publicCards!.length);
+      expect(next).not.toHaveProperty("history");
+    }
+    expect(state).toEqual(before); expect(state.players[1].wins).toBe(5);
+  });
   test("both players vote, only the host deals, and the next round preserves identity and wins", () => {
     let state = finish([1, 4], 9);
     state.messages = [{ playerName: "Guest", content: "Again?", timestamp: NOW }];
@@ -139,6 +177,7 @@ describe("rematch consent", () => {
     expect(JSON.stringify(state)).toBe(before);
     state = vote(state, GUEST);
     state.players[1].lastSeenAt = 0;
+    state.players[0].lastSeenAt = NOW + 30000;
     expect(() => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 30000, deps)).toThrow(/disconnected/);
     expect(() => applyGameAction(state, { type: "rematch-ready", roundNumber: 2, isReady: true }, HOST, NOW + 3000)).toThrow();
     expect(() => applyGameAction(state, { type: "rematch-ready", roundNumber: 1, isReady: true }, "ff".repeat(16), NOW + 3000)).toThrow();

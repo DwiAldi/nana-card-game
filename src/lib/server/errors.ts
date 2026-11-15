@@ -23,6 +23,13 @@ export class BadRequestError extends ApiError {
   }
 }
 
+export class ConflictError extends ApiError {
+  constructor(message = "Conflicting game state") {
+    super(409, message);
+    this.name = "ConflictError";
+  }
+}
+
 export class UnauthorizedError extends ApiError {
   constructor(message = "Authentication required") {
     super(401, message);

@@ -54,7 +54,7 @@ export function isSafeHandback(state: ServerState): boolean {
     !state.players.some(player => player.hand.some(card => card.isRevealed));
 }
 
-function nextControlRevision(state: ServerState): number {
+export function nextControlRevision(state: ServerState): number {
   const revision = state.revision ?? 0;
   if (!Number.isSafeInteger(revision) || revision < 0 || revision === Number.MAX_SAFE_INTEGER) {
     throw new RangeError("Controller revision exceeds safe integer range");

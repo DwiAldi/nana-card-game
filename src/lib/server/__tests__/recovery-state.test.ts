@@ -23,7 +23,7 @@ describe("recovery storage contracts", () => {
   it("initializes new rooms and joined humans explicitly", () => {
     const state = fixture();
     expect(state).toMatchObject({ recoveryInitializedAt: T0, revision: 0 });
-    expect(state.players.map(player => Reflect.get(player, "recovery"))).toEqual([human(), human()]);
+    expect(state.players.map(player => Reflect.get(player, "recovery"))).toEqual([human(), { ...human(), controlRevision: 1 }]);
   });
 
   it("round-trips the explicit closed recovery contract", () => {

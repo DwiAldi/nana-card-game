@@ -13,10 +13,13 @@ import {
   type MinMax,
 } from "@/lib/game-helper";
 import { GAME_RULES } from "@/lib/rules";
-import { ApiError, BadRequestError, ForbiddenError } from "./errors";
+import { BadRequestError, ConflictError, ForbiddenError } from "./errors";
 import { startBlocker } from "./lobby-state";
 import { isConnected } from "./lobby-state";
 import { finalizeRoundResult } from "./round-result";
+import { recoveryOf, type ControlPrecondition } from "@/lib/room-recovery";
+import { nextControlRevision, reconcileRecovery } from "./recovery-state";
+import { applyRecoveryAction, type RecoveryIntent } from "./recovery-actions";
 
 /**
  * Authorized game transitions.
@@ -38,14 +41,15 @@ export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 6;
 
 /** A game-state conflict: the action does not apply to the current state. */
-export class ConflictError extends ApiError {
-  constructor(message = "Conflicting game state") {
-    super(409, message);
-    this.name = "ConflictError";
-  }
+export { ConflictError } from "./errors";
+
+/** Server-only authority; public input must never choose a bot context. */
+export interface GameExecutionContext extends ControlPrecondition {
+  kind: "human" | "bot";
 }
 
 export type GameAction =
+  | RecoveryIntent
   | { type: "join"; name: string }
   | { type: "ready"; isReady: boolean }
   | { type: "start" }
@@ -143,7 +147,7 @@ function buildDeck(
 /** Finds a member or throws: acting identity must be a room member. */
 function requireMember(state: ServerState, playerId: string) {
   const member = state.players.find((player) => player.id === playerId);
-  if (!member) {
+  if (!member || recoveryOf(member).excluded) {
     throw new ForbiddenError("You are not in this game");
   }
   return member;
@@ -200,8 +204,10 @@ export function applyGameAction(
   playerId: string,
   now: number,
   deps: GameEngineDeps = defaultGameEngineDeps,
+  context?: GameExecutionContext,
 ): ServerState {
   if (action.type === "join") {
+    if (context?.kind === "bot") throw new ForbiddenError("Bots cannot join");
     if (state.gameStage !== "stage:lobby") {
       throw new ConflictError("This game has already started");
     }
@@ -220,11 +226,12 @@ export function applyGameAction(
     next.players.push({
       id: playerId,
       name: action.name,
-      seat: next.players.length + 1,
+      seat: Array.from({ length: MAX_PLAYERS }, (_, index) => index + 1)
+        .find(seat => !next.players.some(player => player.seat === seat))!,
       isHost: false,
       isReady: false,
       lastSeenAt: now,
-      recovery: { controller: "human", controlRevision: 0, returnRequested: false, excluded: false },
+      recovery: { controller: "human", controlRevision: nextControlRevision(state), returnRequested: false, excluded: false },
       isPlaying: false,
       isWinner: false,
       hand: [],
@@ -235,9 +242,30 @@ export function applyGameAction(
 
   // Cheap gates (membership) run against the input before the deep copy, so
   // rejected actions never pay for a clone.
-  const member = requireMember(state, playerId);
-
-  const next = finalizeRoundResult(structuredClone(state));
+  const originalMember = requireMember(state, playerId);
+  const execution = context ?? { kind: "human", roundNumber: state.roundNumber ?? 1, controlRevision: recoveryOf(originalMember).controlRevision };
+  const requireTokens = (current: ServerState) => {
+    const player = requireMember(current, playerId);
+    if (!Number.isSafeInteger(execution.roundNumber) || execution.roundNumber < 1 ||
+        !Number.isSafeInteger(execution.controlRevision) || execution.controlRevision < 0 ||
+        execution.roundNumber !== (current.roundNumber ?? 1) || execution.controlRevision !== recoveryOf(player).controlRevision) {
+      throw new ConflictError("Seat control changed. Refresh the room.");
+    }
+    return player;
+  };
+  requireTokens(state);
+  if (action.type === "substitute-bot" || action.type === "request-control" || action.type === "remove-seat") {
+    if (execution.kind !== "human") throw new ForbiddenError("Only humans can manage seat recovery");
+    return applyRecoveryAction(state, action, playerId, execution, now);
+  }
+  const next = finalizeRoundResult(structuredClone(reconcileRecovery(state, now)));
+  const member = requireTokens(next);
+  const reveal = action.type === "reveal-public" || action.type === "reveal-player";
+  if (execution.kind === "bot") {
+    if (!reveal || recoveryOf(member).controller !== "bot") throw new ForbiddenError("Bot control is unavailable");
+  } else if (execution.kind !== "human" || (action.type !== "chat" && recoveryOf(member).controller !== "human")) {
+    throw new ForbiddenError("This seat is bot-controlled");
+  }
 
   switch (action.type) {
     case "rematch-ready": {
@@ -249,16 +277,20 @@ export function applyGameAction(
     }
     case "rematch-start": {
       requireResultRound(next, action.roundNumber);
-      if (!member.isHost) throw new ForbiddenError("Only the host can start a rematch");
-      if (next.players.length < MIN_PLAYERS || next.players.length > MAX_PLAYERS) throw new ConflictError("Requires two to six players");
-      next.players.find(player => player.id === playerId)!.lastSeenAt = now;
-      for (const player of next.players) {
-        if (!isConnected(player, now)) throw new ConflictError(`${player.name} is disconnected.`);
+      if (!member.isHost || !isConnected(member, now, next.recoveryInitializedAt)) throw new ForbiddenError("Only the connected human host can start a rematch");
+      const participants = next.players.filter(player => !recoveryOf(player).excluded);
+      if (participants.length < MIN_PLAYERS || participants.length > MAX_PLAYERS) throw new ConflictError("Requires two to six players");
+      for (const player of participants) {
+        if (recoveryOf(player).controller === "bot") continue;
+        if (!isConnected(player, now, next.recoveryInitializedAt)) throw new ConflictError(`${player.name} is disconnected.`);
         if (!player.rematchReady) throw new ConflictError(`Waiting for ${player.name} to ready for rematch.`);
       }
       const roundNumber = (next.roundNumber ?? 1) + 1;
       if (!Number.isSafeInteger(roundNumber)) throw new ConflictError("Room round limit reached");
       next.roundNumber = roundNumber;
+      next.players = participants;
+      member.lastSeenAt = now;
+      delete next.botDueAt;
       return dealRound(next, playerId, now, deps);
     }
     case "ready": {
@@ -272,7 +304,7 @@ export function applyGameAction(
       return next;
     }
     case "start": {
-      if (!member.isHost) {
+      if (!member.isHost || !isConnected(member, now, next.recoveryInitializedAt)) {
         throw new ForbiddenError("Only the host can start the game");
       }
       if (next.gameStage !== "stage:lobby") {
