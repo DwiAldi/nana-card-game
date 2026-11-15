@@ -7,6 +7,7 @@ import { ConflictError, RoomSeatUnavailableError } from "./errors";
 import { hasConnectedOwner, recordOwnerHeartbeat, reconcileRecovery } from "./recovery-state";
 import { toPublicState } from "./public-state";
 import { chooseBotReveal, type BotRevealIntent } from "./multiplayer-bot";
+import { clearExpiredReactions } from "./reactions";
 
 export const BOT_REVEAL_DELAY_MS = 1000;
 
@@ -79,7 +80,7 @@ export function createRoomReconciler(ownerId: string, now: number, options: Room
       chatContext ??= { kind: "human", roundNumber: state.roundNumber ?? 1, controlRevision: recoveryOf(owner).controlRevision };
     }
     const previousActive = activeKey(state);
-    let next = recordOwnerHeartbeat(state, ownerId, now);
+    let next = recordOwnerHeartbeat(clearExpiredReactions(state, now), ownerId, now);
     next = reconcileRecovery(settleIfOverdue(next, ownerId, now), now);
     if (activeKey(next) !== previousActive || next.gameStage !== "stage:in-game" || next.gameSubStage !== "sub:playing") {
       next = withoutDeadline(next);

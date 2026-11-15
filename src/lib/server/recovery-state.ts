@@ -75,11 +75,13 @@ export function reconcileRecovery(state: ServerState, now: number): ServerState 
     }
     if (!safe) return player;
     if (player.isPlaying) clearBotDueAt = true;
-    return {
+    const returned = {
       ...player,
       rematchReady: false,
       recovery: { ...recovery, controller: "human" as const, controlRevision: nextControlRevision(next), returnRequested: false },
     };
+    delete returned.reaction;
+    return returned;
   });
   if (players.some((player, index) => player !== next.players[index])) next = { ...next, players };
   if (clearBotDueAt) {

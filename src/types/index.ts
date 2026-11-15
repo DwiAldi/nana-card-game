@@ -1,5 +1,6 @@
 import type { RoundResult } from "@/lib/round-result";
 import type { SeatRecovery } from "@/lib/room-recovery";
+import type { SeatReaction } from "@/lib/reactions";
 
 export type GameStagePrefix = `stage:${string}`;
 export type SubStagePrefix = `sub:${string}`;
@@ -21,6 +22,7 @@ export interface ServerState {
 }
 
 export interface Player {
+  reaction?: SeatReaction;
   recovery?: SeatRecovery;
   wins?: number;
   rematchReady?: boolean;
@@ -68,6 +70,7 @@ export interface DisplayCard {
 }
 
 export interface PublicPlayer {
+  reaction?: SeatReaction;
   recovery?: SeatRecovery;
   graceEndsAt?: number;
   wins?: number;

@@ -56,9 +56,14 @@ export function applyRecoveryAction(
         recoveryOf(target).controller !== "human") throw new ConflictError("Seat cannot be substituted now");
     const result: ServerState = {
       ...next,
-      players: next.players.map(player => player.id === target.id ? {
-        ...player, recovery: { ...recoveryOf(player), controller: "bot", controlRevision: nextControlRevision(next), returnRequested: false },
-      } : player),
+      players: next.players.map(player => {
+        if (player.id !== target.id) return player;
+        const substituted = {
+          ...player, recovery: { ...recoveryOf(player), controller: "bot" as const, controlRevision: nextControlRevision(next), returnRequested: false },
+        };
+        delete substituted.reaction;
+        return substituted;
+      }),
     };
     if (target.isPlaying) delete result.botDueAt;
     return result;
@@ -71,9 +76,14 @@ export function applyRecoveryAction(
   }
   return {
     ...next,
-    players: next.players.map(player => player.id === target.id ? {
-      ...player, isReady: false, rematchReady: false,
-      recovery: { ...recoveryOf(player), excluded: true, returnRequested: false, controlRevision: nextControlRevision(next) },
-    } : player),
+    players: next.players.map(player => {
+      if (player.id !== target.id) return player;
+      const excluded = {
+        ...player, isReady: false, rematchReady: false,
+        recovery: { ...recoveryOf(player), excluded: true, returnRequested: false, controlRevision: nextControlRevision(next) },
+      };
+      delete excluded.reaction;
+      return excluded;
+    }),
   };
 }

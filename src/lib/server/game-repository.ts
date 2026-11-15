@@ -9,6 +9,7 @@ import { nextControlRevision } from "./recovery-state";
 import { CARD_ID_PATTERN, PLAYER_ID_PATTERN, ROOM_ID_PATTERN } from "./validation";
 import { winningReason, type RoundResult } from "@/lib/round-result";
 import { reconnectGraceEndsAt, recoveryOf, type SeatRecovery } from "@/lib/room-recovery";
+import { isReactionKind, REACTION_DURATION_MS, type SeatReaction } from "@/lib/reactions";
 
 /**
  * Atomic game store.
@@ -240,6 +241,14 @@ function normalizeRecovery(value: unknown): SeatRecovery | null {
   };
 }
 
+function normalizeReaction(value: unknown): SeatReaction | null {
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, ["id", "kind", "expiresAt"]) ||
+      typeof value.id !== "string" || !/^[a-f0-9]{24}$/.test(value.id) ||
+      !isReactionKind(value.kind) || !Number.isSafeInteger(value.expiresAt) ||
+      Number(value.expiresAt) < REACTION_DURATION_MS) return null;
+  return { id: value.id, kind: value.kind, expiresAt: Number(value.expiresAt) };
+}
+
 function normalizePlayer(value: unknown): Player | null {
   if (
     !isPlainRecord(value) ||
@@ -257,6 +266,7 @@ function normalizePlayer(value: unknown): Player | null {
       "wins",
       "rematchReady",
       "recovery",
+      "reaction",
     ])
   ) {
     return null;
@@ -264,6 +274,7 @@ function normalizePlayer(value: unknown): Player | null {
   const hand = normalizeCards(value.hand, false);
   const collection = normalizeCards(value.collection, false);
   const recovery = value.recovery === undefined ? undefined : normalizeRecovery(value.recovery);
+  const reaction = value.reaction === undefined ? undefined : normalizeReaction(value.reaction);
   if (
     typeof value.id === "string" &&
     PLAYER_ID_PATTERN.test(value.id) &&
@@ -281,6 +292,7 @@ function normalizePlayer(value: unknown): Player | null {
     (value.wins === undefined || (Number.isSafeInteger(value.wins) && Number(value.wins) >= 0)) &&
     (value.rematchReady === undefined || typeof value.rematchReady === "boolean") &&
     recovery !== null &&
+    reaction !== null &&
     !(value.isHost === true && recovery?.controller === "bot") &&
     hand &&
     collection
@@ -288,6 +300,7 @@ function normalizePlayer(value: unknown): Player | null {
     return {
       id: value.id,
       ...(recovery === undefined ? {} : { recovery }),
+      ...(reaction === undefined ? {} : { reaction }),
       name: value.name,
       seat: Number(value.seat),
       ...(value.isHost === undefined ? {} : { isHost: value.isHost }),

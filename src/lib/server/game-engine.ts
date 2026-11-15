@@ -171,12 +171,16 @@ function dealRound(next: ServerState, hostId: string, now: number, deps: GameEng
   const rule = GAME_RULES[next.players.length];
   if (!rule) throw new ConflictError("Unsupported player count");
   const deck = buildDeck(rule, deps);
-  next.players = next.players.map((player, index) => ({
-    ...player,
-    hand: deck.slice(index * rule.handNumber, (index + 1) * rule.handNumber).sort(sortByNumberAsc),
-    collection: [], isPlaying: player.id === hostId, isWinner: false,
-    isReady: false, rematchReady: false, wins: player.wins ?? 0,
-  }));
+  next.players = next.players.map((player, index) => {
+    const dealt = {
+      ...player,
+      hand: deck.slice(index * rule.handNumber, (index + 1) * rule.handNumber).sort(sortByNumberAsc),
+      collection: [], isPlaying: player.id === hostId, isWinner: false,
+      isReady: false, rematchReady: false, wins: player.wins ?? 0,
+    };
+    delete dealt.reaction;
+    return dealt;
+  });
   next.publicCards = deck.slice(next.players.length * rule.handNumber);
   next.cardDeck = [];
   next.gameStage = "stage:in-game";

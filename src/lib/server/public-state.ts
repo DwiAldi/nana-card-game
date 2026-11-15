@@ -63,16 +63,23 @@ function toPublicPlayer(
   now: number,
 ): PublicPlayer {
   const isViewer = player.id === viewerId;
+  const recovery = recoveryOf(player);
+  const connected = isConnected(player, now, initializedAt);
+  const reaction = player.reaction;
   return {
     id: player.id,
     wins: player.wins ?? 0,
     rematchReady: player.rematchReady === true,
     name: player.name,
     seat: player.seat,
-    recovery: recoveryOf(player),
+    recovery,
+    ...(reaction && reaction.expiresAt > now && connected &&
+      recovery.controller === "human" && !recovery.excluded ? { reaction: {
+        id: reaction.id, kind: reaction.kind, expiresAt: reaction.expiresAt,
+      } } : {}),
     graceEndsAt: reconnectGraceEndsAt(presenceBaseline(player, initializedAt)),
     isReady: player.isReady === true,
-    isConnected: isConnected(player, now, initializedAt),
+    isConnected: connected,
     isHost: player.isHost === true,
     isWinner: player.isWinner === true,
     isPlaying: player.isPlaying === true,
