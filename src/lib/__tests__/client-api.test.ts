@@ -4,6 +4,17 @@ import { gameApi, GameApiError } from "../client-api";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("client game API", () => {
+  it("sends displayed control and recovery target tokens and parses terminal codes", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ gameId: "room1234" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const expected = { roundNumber: 4, controlRevision: 9 };
+    await gameApi.start("room1234", expected);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ action: "start", roomId: "room1234", ...expected });
+    await gameApi.substituteBot("room1234", "a".repeat(32), 7, expected);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ action: "substitute-bot", roomId: "room1234", targetPlayerId: "a".repeat(32), targetControlRevision: 7, ...expected });
+    fetchMock.mockResolvedValue(Response.json({ error: "You are no longer seated in this room.", code: "ROOM_SEAT_UNAVAILABLE" }, { status: 403 }));
+    await expect(gameApi.requestControl("room1234", expected)).rejects.toMatchObject({ status: 403, code: "ROOM_SEAT_UNAVAILABLE" });
+  });
   it("sends same-origin JSON without a client identity", async () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ gameId: "roomabc123", viewerId: "viewer" }));
     vi.stubGlobal("fetch", fetchMock);
@@ -36,14 +47,22 @@ describe("client game API", () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ gameId: "roomabc123", viewerId: "viewer" }));
     vi.stubGlobal("fetch", fetchMock);
     await gameApi.join("roomabc123", "Guest");
-    await gameApi.start("roomabc123");
-    await gameApi.revealPublic("roomabc123", "1".repeat(24));
-    await gameApi.revealPlayer("roomabc123", "a".repeat(32), "min");
+    const expected = { roundNumber: 1, controlRevision: 0 };
+    await gameApi.start("roomabc123", expected);
+    await gameApi.revealPublic("roomabc123", "1".repeat(24), expected);
+    await gameApi.revealPlayer("roomabc123", "a".repeat(32), "min", expected);
     await gameApi.chat("roomabc123", "hello");
     await gameApi.poll("roomabc123");
     expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("/api/game-state?id=roomabc123");
     for (const call of fetchMock.mock.calls) {
       expect(JSON.stringify(call)).not.toContain("playerId");
     }
+  });
+  it("maps only explicit safe error codes, preserving positional retry fields", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ error: "No", code: "internal-secret" }, { status: 403 })));
+    await expect(gameApi.poll("room1234")).rejects.toMatchObject({ status: 403, code: undefined, retryAfterSeconds: null });
+    const error = new GameApiError("Wait", 429, 8, "ROOM_SEAT_UNAVAILABLE");
+    expect(error.retryAfterSeconds).toBe(8);
+    expect(error.code).toBe("ROOM_SEAT_UNAVAILABLE");
   });
 });

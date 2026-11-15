@@ -11,11 +11,14 @@ import {
   type SessionStore,
 } from "@/lib/server/session";
 import { createGameApi } from "@/lib/server/game-api";
+import { reconcileRoom } from "@/lib/server/room-reconciliation";
+import { recoveryOf } from "@/lib/room-recovery";
 
 const ORIGIN = "https://cards.example.com";
 const ROOM = "roomabc123";
 const P1 = "a1".repeat(16);
 const P2 = "b2".repeat(16);
+const CONTROL = { roundNumber: 1, controlRevision: 0 };
 const config: ServerConfig = {
   nodeEnv: "development",
   appOrigin: ORIGIN,
@@ -44,13 +47,10 @@ class MemoryRepository implements GameRepository {
     return structuredClone(this.state);
   }
 
-  async pollGame(_roomId: string, playerId: string) {
+  async pollGame(_roomId: string, playerId: string, now = 2000) {
     if (this.failure) throw this.failure;
     if (!this.state) return null;
-    if (!this.state.players.some((player) => player.id === playerId)) {
-      const { ForbiddenError } = await import("@/lib/server/errors");
-      throw new ForbiddenError("You are not in this game");
-    }
+    this.state = reconcileRoom(this.state, playerId, now, { kind: "poll" });
     return structuredClone(this.state);
   }
 }
@@ -96,6 +96,7 @@ async function fixture(overrides: {
   config?: ServerConfig;
   repository?: MemoryRepository;
   sessions?: SessionStore;
+  now?: () => number;
 } = {}) {
   const repository = overrides.repository ?? new MemoryRepository();
   const sessions = overrides.sessions ?? new InMemorySessionStore();
@@ -105,7 +106,7 @@ async function fixture(overrides: {
     repository,
     sessions,
     limiter,
-    now: () => 2000,
+    now: overrides.now ?? (() => 2000),
     trustedProxyHops: 0,
   });
   return { api, repository, sessions, limiter };
@@ -119,6 +120,80 @@ async function authenticated(store: SessionStore, playerId: string) {
 }
 
 describe("secure game API", () => {
+  it("does not report terminal owner seat loss when a recovery target has already gone", async () => {
+    const { api, repository, sessions } = await fixture();
+    repository.state = createGameState(ROOM, P1, "Host", 1000);
+    const headers = { cookie: await authenticated(sessions, P1) };
+    const response = await api.action(post({ action: "remove-seat", roomId: ROOM, ...CONTROL, targetPlayerId: P2, targetControlRevision: 0 }, headers));
+    expect(response.status).toBe(409);
+    expect(await response.json()).not.toHaveProperty("code");
+  });
+  it("rejects stale controller/round tokens and foreign host authority without mutation", async () => {
+    const { api, repository, sessions } = await fixture();
+    repository.state = createGameState(ROOM, P1, "Host", 1000);
+    repository.state.players.push({ ...repository.state.players[0], id: P2, seat: 2, isHost: false });
+    repository.state.players[0].recovery = { ...recoveryOf(repository.state.players[0]), controlRevision: 6 };
+    const host = { cookie: await authenticated(sessions, P1) }, guest = { cookie: await authenticated(sessions, P2) };
+    const before = structuredClone(repository.state);
+    for (const expected of [CONTROL, { roundNumber: 2, controlRevision: 6 }]) {
+      expect((await api.action(post({ action: "start", roomId: ROOM, ...expected }, host))).status).toBe(409);
+    }
+    expect((await api.action(post({ action: "start", roomId: ROOM, ...CONTROL }, guest))).status).toBe(403);
+    for (const extra of [{ kind: "bot" }, { controller: "human" }, { isHost: true }, { botDueAt: 0 }, { controlRevisionNext: 8 }, { actorId: P1 }]) {
+      expect((await api.action(post({ action: "start", roomId: ROOM, ...CONTROL, ...extra }, guest))).status).toBe(400);
+    }
+    expect(repository.state).toEqual(before);
+  });
+
+  it("allows a bot-seat owner to chat, but excluded or missing owners get no member projection", async () => {
+    const { api, repository, sessions } = await fixture();
+    repository.state = createGameState(ROOM, P1, "Host", 1000);
+    repository.state.players.push({ id: P2, name: "Guest", seat: 2, hand: [], collection: [],
+      recovery: { controller: "bot", controlRevision: 3, returnRequested: false, excluded: false } });
+    const headers = { cookie: await authenticated(sessions, P2) };
+    expect((await api.action(post({ action: "chat", roomId: ROOM, message: "hello" }, headers))).status).toBe(200);
+    for (const excluded of [true, false]) {
+      if (excluded) repository.state!.players[1].recovery!.excluded = true;
+      else repository.state!.players.pop();
+      const before = structuredClone(repository.state);
+      const responses = [await api.action(post({ action: "chat", roomId: ROOM, message: "hidden" }, headers)),
+        await api.action(post({ action: "request-control", roomId: ROOM, roundNumber: 1, controlRevision: 3 }, headers)),
+        await api.gameState(new Request(`${ORIGIN}/api/game-state?id=${ROOM}`, { headers }))];
+      for (const response of responses) {
+        expect(response.status).toBe(403);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(await response.json()).toEqual({ error: "You are no longer seated in this room.", code: "ROOM_SEAT_UNAVAILABLE" });
+      }
+      expect(repository.state).toEqual(before);
+    }
+  });
+
+  it("dispatches recovery intents with displayed target tokens through reconciliation", async () => {
+    const { api, repository, sessions } = await fixture({ now: () => 61000 });
+    repository.state = createGameState(ROOM, P1, "Host", 0);
+    repository.state.recoveryInitializedAt = 0;
+    repository.state.gameStage = "stage:game-over";
+    repository.state.players.push({ id: P2, name: "Guest", seat: 2, hand: [], collection: [], lastSeenAt: 0 });
+    const host = { cookie: await authenticated(sessions, P1) }, guest = { cookie: await authenticated(sessions, P2) };
+    const substitute = { action: "substitute-bot", roomId: ROOM, ...CONTROL, targetPlayerId: P2, targetControlRevision: 0 };
+    expect((await api.action(post({ ...substitute, targetControlRevision: 1 }, host))).status).toBe(409);
+    const response = await api.action(post(substitute, host));
+    expect(response.status).toBe(200);
+    const view = await response.json();
+    const token = view.players[1].recovery.controlRevision;
+    expect(view.players[1].recovery.controller).toBe("bot");
+    expect((await api.action(post({ action: "request-control", roomId: ROOM, roundNumber: 1, controlRevision: token }, guest))).status).toBe(200);
+    expect(repository.state!.players[1].recovery!.controller).toBe("human");
+  });
+  it("requires network context and returns a terminal seat code without a projection", async () => {
+    const { api, repository, sessions } = await fixture();
+    repository.state = createGameState(ROOM, P1, "Host", 1000);
+    const headers = { cookie: await authenticated(sessions, P2) };
+    expect((await api.action(post({ action: "start", roomId: ROOM }, headers))).status).toBe(400);
+    const response = await api.action(post({ action: "start", roomId: ROOM, roundNumber: 1, controlRevision: 0 }, headers));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "You are no longer seated in this room.", code: "ROOM_SEAT_UNAVAILABLE" });
+  });
   it("authenticates round-scoped rematch votes and preserves scores only on host start", async () => {
     const { api, repository, sessions } = await fixture();
     const state = createGameState(ROOM, P1, "Host", 1000);
@@ -129,13 +204,13 @@ describe("secure game API", () => {
     repository.state = state;
     const host = { cookie: await authenticated(sessions, P1) };
     const guest = { cookie: await authenticated(sessions, P2) };
-    const vote = { action: "rematch-ready", roomId: ROOM, roundNumber: 1, isReady: true };
+    const vote = { action: "rematch-ready", roomId: ROOM, ...CONTROL, isReady: true };
     expect((await api.action(post(vote))).status).toBe(401);
-    expect((await api.action(post({ action: "rematch-start", roomId: ROOM, roundNumber: 1 }, host))).status).toBe(409);
+    expect((await api.action(post({ action: "rematch-start", roomId: ROOM, ...CONTROL }, host))).status).toBe(409);
     expect((await api.action(post(vote, host))).status).toBe(200);
     expect((await api.action(post(vote, guest))).status).toBe(200);
-    expect((await api.action(post({ action: "rematch-start", roomId: ROOM, roundNumber: 1 }, guest))).status).toBe(403);
-    const response = await api.action(post({ action: "rematch-start", roomId: ROOM, roundNumber: 1 }, host));
+    expect((await api.action(post({ action: "rematch-start", roomId: ROOM, ...CONTROL }, guest))).status).toBe(403);
+    const response = await api.action(post({ action: "rematch-start", roomId: ROOM, ...CONTROL }, host));
     expect(response.status).toBe(200);
     const next = await response.json();
     expect(next.roundNumber).toBe(2);
@@ -151,10 +226,10 @@ describe("secure game API", () => {
       isReady: false, lastSeenAt: 1000 });
     const guestCookie = await authenticated(sessions, P2);
     const hostCookie = await authenticated(sessions, P1);
-    expect((await api.action(post({ action: "ready", roomId: ROOM, isReady: true }))).status).toBe(401);
-    expect((await api.action(post({ action: "ready", roomId: ROOM, isReady: true },
+    expect((await api.action(post({ action: "ready", roomId: ROOM, isReady: true, ...CONTROL }))).status).toBe(401);
+    expect((await api.action(post({ action: "ready", roomId: ROOM, isReady: true, ...CONTROL },
       { cookie: hostCookie }))).status).toBe(403);
-    const response = await api.action(post({ action: "ready", roomId: ROOM, isReady: true },
+    const response = await api.action(post({ action: "ready", roomId: ROOM, isReady: true, ...CONTROL },
       { cookie: guestCookie }));
     expect(response.status).toBe(200);
     const body = await response.json();
@@ -169,13 +244,13 @@ describe("secure game API", () => {
       isReady: false, lastSeenAt: 1000 });
     const host = await authenticated(sessions, P1);
     const guest = await authenticated(sessions, P2);
-    expect((await api.action(post({ action: "start", roomId: ROOM }, { cookie: host }))).status).toBe(409);
+    expect((await api.action(post({ action: "start", roomId: ROOM, ...CONTROL }, { cookie: host }))).status).toBe(409);
     expect(repository.state.cardDeck).toEqual([]);
-    expect((await api.action(post({ action: "ready", roomId: ROOM, isReady: true }, { cookie: guest }))).status).toBe(200);
-    const started = await api.action(post({ action: "start", roomId: ROOM }, { cookie: host }));
+    expect((await api.action(post({ action: "ready", roomId: ROOM, isReady: true, ...CONTROL }, { cookie: guest }))).status).toBe(200);
+    const started = await api.action(post({ action: "start", roomId: ROOM, ...CONTROL }, { cookie: host }));
     expect(started.status).toBe(200);
     expect((await started.json()).gameStage).toBe("stage:in-game");
-    expect((await api.action(post({ action: "ready", roomId: ROOM, isReady: false }, { cookie: guest }))).status).toBe(409);
+    expect((await api.action(post({ action: "ready", roomId: ROOM, isReady: false, ...CONTROL }, { cookie: guest }))).status).toBe(409);
   });
   it("rejects malformed JSON, wrong content type, unknown actions, and oversized bodies", async () => {
     const { api } = await fixture();
@@ -207,21 +282,21 @@ describe("secure game API", () => {
 
   it("returns 401 for missing and forged sessions", async () => {
     const { api } = await fixture();
-    expect((await api.action(post({ action: "start", roomId: ROOM }))).status).toBe(401);
-    expect((await api.action(post({ action: "start", roomId: ROOM }, { cookie: "nana_session=forged" }))).status).toBe(401);
+    expect((await api.action(post({ action: "start", roomId: ROOM, ...CONTROL }))).status).toBe(401);
+    expect((await api.action(post({ action: "start", roomId: ROOM, ...CONTROL }, { cookie: "nana_session=forged" }))).status).toBe(401);
   });
 
   it("maps non-members, missing rooms, conflicts, throttles, and storage failures safely", async () => {
     const { api, repository, sessions, limiter } = await fixture();
     repository.state = createGameState(ROOM, P1, "Host", 1000);
     const p2Cookie = await authenticated(sessions, P2);
-    expect((await api.action(post({ action: "start", roomId: ROOM }, { cookie: p2Cookie }))).status).toBe(403);
+    expect((await api.action(post({ action: "start", roomId: ROOM, ...CONTROL }, { cookie: p2Cookie }))).status).toBe(403);
 
     repository.state = null;
     expect((await api.gameState(new Request(`${ORIGIN}/api/game-state?id=${ROOM}`, { headers: { cookie: p2Cookie } }))).status).toBe(404);
 
     repository.state = createGameState(ROOM, P2, "Host", 1000);
-    expect((await api.action(post({ action: "start", roomId: ROOM }, { cookie: p2Cookie }))).status).toBe(409);
+    expect((await api.action(post({ action: "start", roomId: ROOM, ...CONTROL }, { cookie: p2Cookie }))).status).toBe(409);
 
     limiter.result = { allowed: false, limit: 1, remaining: 0, retryAfterSeconds: 17, resetSeconds: 17 };
     const limited = await api.gameState(new Request(`${ORIGIN}/api/game-state?id=${ROOM}`, { headers: { cookie: p2Cookie } }));
@@ -358,7 +433,7 @@ describe("secure game API", () => {
       ], cardDeck: [], publicCards: [], messages: [],
     };
     const cookie = await authenticated(sessions, P1);
-    const requestBody = { action: "reveal-player", roomId: ROOM, targetPlayerId: P2, minMax: "min" };
+    const requestBody = { action: "reveal-player", roomId: ROOM, targetPlayerId: P2, minMax: "min", ...CONTROL };
     const responses = await Promise.all([
       api.action(post(requestBody, { cookie })),
       api.action(post(requestBody, { cookie })),

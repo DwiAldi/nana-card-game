@@ -3,7 +3,7 @@ import type { ServerState } from "@/types";
 import { findUnrevealedCardId } from "@/lib/game-helper";
 import { recoveryOf } from "@/lib/room-recovery";
 import { applyGameAction, settleIfOverdue, type GameAction, type GameExecutionContext, type GameEngineDeps } from "./game-engine";
-import { ConflictError, ForbiddenError } from "./errors";
+import { ConflictError, RoomSeatUnavailableError } from "./errors";
 import { hasConnectedOwner, recordOwnerHeartbeat, reconcileRecovery } from "./recovery-state";
 import { toPublicState } from "./public-state";
 import { chooseBotReveal, type BotRevealIntent } from "./multiplayer-bot";
@@ -67,7 +67,7 @@ export function createRoomReconciler(ownerId: string, now: number, options: Room
     const first = firstAttempt;
     firstAttempt = false;
     const owner = state.players.find(player => player.id === ownerId);
-    if (!owner || recoveryOf(owner).excluded) throw new ForbiddenError("Seat is unavailable");
+    if (!owner || recoveryOf(owner).excluded) throw new RoomSeatUnavailableError();
     const previousActive = activeKey(state);
     let next = recordOwnerHeartbeat(state, ownerId, now);
     next = reconcileRecovery(settleIfOverdue(next, ownerId, now), now);

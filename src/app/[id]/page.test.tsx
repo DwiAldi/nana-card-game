@@ -1,22 +1,22 @@
 // @vitest-environment happy-dom
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublicGameState, MultiplayerAction } from "@/types";
 import GameRoomPage from "./page";
-import { gameApi } from "@/lib/client-api";
+import { gameApi, GameApiError } from "@/lib/client-api";
 
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
   useParams: () => ({ id: "room1234" }),
 }));
-vi.mock("@/lib/client-api", () => ({
-  gameApi: { poll: vi.fn(), ready: vi.fn(), start: vi.fn(), rematchReady: vi.fn(), startRematch: vi.fn() },
-  GameApiError: class extends Error {},
+vi.mock("@/lib/client-api", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/client-api")>(),
+  gameApi: { poll: vi.fn(), ready: vi.fn(), start: vi.fn(), rematchReady: vi.fn(), startRematch: vi.fn(), revealPublic: vi.fn(), revealPlayer: vi.fn(), substituteBot: vi.fn(), removeSeat: vi.fn(), requestControl: vi.fn(), chat: vi.fn() },
 }));
-vi.mock("@/components/GameMain", () => ({ default: ({ serverState, act, actionError, actionPending }: { serverState: PublicGameState; act: (action: MultiplayerAction, data?: unknown) => void; actionError?: string; actionPending: boolean }) => <div>Game table rendered<button disabled={actionPending} onClick={() => act("rematch-ready", { roundNumber: serverState.roundNumber, isReady: true })}>Test rematch vote</button><button disabled={actionPending} onClick={() => act("rematch-start", { roundNumber: serverState.roundNumber })}>Test rematch start</button>{actionError && <p role="alert">{actionError}</p>}</div> }));
+vi.mock("@/components/GameMain", () => ({ default: ({ serverState, act, actionError, actionPending }: { serverState: PublicGameState; act: (action: MultiplayerAction, data?: unknown) => void; actionError?: string; actionPending: boolean }) => <div>Game table rendered<button disabled={actionPending} onClick={() => act("rematch-ready", { roundNumber: 999, controlRevision: 999, isReady: true })}>Test rematch vote</button><button disabled={actionPending} onClick={() => act("rematch-start", { roundNumber: serverState.roundNumber })}>Test rematch start</button>{(["start", "ready", "reveal-public", "reveal-player", "substitute-bot", "remove-seat", "request-control", "chat"] as MultiplayerAction[]).map(action => <button key={action} disabled={actionPending} onClick={() => act(action, { cardId: "card", targetPlayerId: "target", targetControlRevision: 999, roundNumber: 999, controlRevision: 999, isReady: true, message: "hello", minMax: "min" })}>{action}</button>)}{actionError && <p role="alert">{actionError}</p>}</div> }));
 vi.mock("@/components/GameRuleButton", () => ({ default: () => null }));
 vi.mock("@/components/FullScreenButton", () => ({ default: () => null }));
 vi.mock("@/components/VolumeButton", () => ({ default: () => null }));
@@ -30,7 +30,7 @@ const lobby: PublicGameState = {
 };
 
 describe("room stage presentation", () => {
-  beforeEach(() => { push.mockClear(); vi.mocked(gameApi.poll).mockReset().mockResolvedValue(lobby); });
+  beforeEach(() => { vi.resetAllMocks(); vi.mocked(gameApi.poll).mockResolvedValue(lobby); });
 
   it("shows the waiting room, not the game table, while server stage is lobby", async () => {
     render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
@@ -56,21 +56,21 @@ describe("room stage presentation", () => {
     ) });
     render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Ready" }));
-    await waitFor(() => expect(gameApi.ready).toHaveBeenCalledWith("room1234", true));
+    await waitFor(() => expect(gameApi.ready).toHaveBeenCalledWith("room1234", true, { roundNumber: 1, controlRevision: 0 }));
     expect(await screen.findByText("Ready · Connected")).toBeDefined();
   });
 
   it("dispatches rematch intents with the displayed round, then renders the new game", async () => {
-    const result = { ...lobby, gameStage: "stage:game-over" as const, roundNumber: 5 };
+    const result = { ...lobby, gameStage: "stage:game-over" as const, roundNumber: 5, players: lobby.players.map(player => ({ ...player, recovery: { controller: "human" as const, controlRevision: 12, excluded: false, returnRequested: false } })) };
     vi.mocked(gameApi.poll).mockResolvedValue(result);
     vi.mocked(gameApi.rematchReady).mockResolvedValue(result);
     vi.mocked(gameApi.startRematch).mockResolvedValue({ ...result, roundNumber: 6, gameStage: "stage:in-game" });
     render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Test rematch vote" }));
-    await waitFor(() => expect(gameApi.rematchReady).toHaveBeenCalledWith("room1234", 5, true));
+    await waitFor(() => expect(gameApi.rematchReady).toHaveBeenCalledWith("room1234", true, { roundNumber: 5, controlRevision: 12 }));
     await waitFor(() => expect((screen.getByRole("button", { name: "Test rematch start" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Test rematch start" }));
-    await waitFor(() => expect(gameApi.startRematch).toHaveBeenCalledWith("room1234", 5));
+    await waitFor(() => expect(gameApi.startRematch).toHaveBeenCalledWith("room1234", { roundNumber: 5, controlRevision: 12 }));
   });
 
   it("keeps rematch errors adjacent to the results instead of losing the board", async () => {
@@ -80,5 +80,65 @@ describe("room stage presentation", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Test rematch vote" }));
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "The round changed.");
     expect(screen.getByText("Game table rendered")).toBeDefined();
+  });
+
+  it("stops the poll timer after an action reports terminal seat loss", async () => {
+    vi.mocked(gameApi.poll).mockResolvedValue({ ...lobby, gameStage: "stage:game-over" });
+    vi.mocked(gameApi.rematchReady).mockRejectedValueOnce(new GameApiError("You are no longer seated in this room.", 403, null, "ROOM_SEAT_UNAVAILABLE"));
+    const view = render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Test rematch vote" }));
+    expect(await screen.findByRole("heading", { name: "Room unavailable" })).toBeDefined();
+    const calls = vi.mocked(gameApi.poll).mock.calls.length;
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    expect(gameApi.poll).toHaveBeenCalledTimes(calls);
+    view.unmount();
+  });
+
+  it.each([
+    ["start", "start", []], ["ready", "ready", [true]],
+    ["reveal-public", "revealPublic", ["card"]], ["reveal-player", "revealPlayer", ["target", "min"]],
+    ["substitute-bot", "substituteBot", ["target", 7]], ["remove-seat", "removeSeat", ["target", 7]],
+    ["request-control", "requestControl", []],
+  ] as const)("pins %s to the displayed actor and target tokens", async (action, method, args) => {
+    const state = { ...lobby, gameStage: "stage:game-over" as const, roundNumber: 4, players: [
+      { ...lobby.players[0], recovery: { controller: "human" as const, controlRevision: 9, excluded: false, returnRequested: false } },
+      { ...lobby.players[0], id: "target", recovery: { controller: "human" as const, controlRevision: 7, excluded: false, returnRequested: false } },
+    ] };
+    vi.mocked(gameApi.poll).mockResolvedValue(state);
+    vi.mocked(gameApi[method]).mockResolvedValue(state);
+    render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: action }));
+    await waitFor(() => expect(gameApi[method]).toHaveBeenCalledWith("room1234", ...args, { roundNumber: 4, controlRevision: 9 }));
+  });
+
+  it("freezes bot-controlled game actions while permitting chat and request-control", async () => {
+    const state = { ...lobby, gameStage: "stage:game-over" as const, players: [{ ...lobby.players[0], recovery: { controller: "bot" as const, controlRevision: 3, excluded: false, returnRequested: false } }] };
+    vi.mocked(gameApi.poll).mockResolvedValue(state);
+    vi.mocked(gameApi.chat).mockResolvedValue(state);
+    vi.mocked(gameApi.requestControl).mockResolvedValue(state);
+    render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "reveal-public" }));
+    expect(gameApi.revealPublic).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "chat" }));
+    await waitFor(() => expect(gameApi.chat).toHaveBeenCalledWith("room1234", "hello"));
+    await waitFor(() => expect((screen.getByRole("button", { name: "request-control" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "request-control" }));
+    await waitFor(() => expect(gameApi.requestControl).toHaveBeenCalledWith("room1234", { roundNumber: 1, controlRevision: 3 }));
+  });
+
+  it("ignores an in-flight poll after a terminal action error", async () => {
+    let resolvePoll!: (state: PublicGameState) => void;
+    const pendingPoll = new Promise<PublicGameState>(resolve => { resolvePoll = resolve; });
+    vi.mocked(gameApi.poll).mockResolvedValueOnce({ ...lobby, gameStage: "stage:game-over" }).mockReturnValueOnce(pendingPoll);
+    vi.mocked(gameApi.rematchReady).mockRejectedValueOnce(new GameApiError("Seat gone", 403, null, "ROOM_SEAT_UNAVAILABLE"));
+    render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    await screen.findByRole("button", { name: "Test rematch vote" });
+    await waitFor(() => expect(gameApi.poll).toHaveBeenCalledTimes(2), { timeout: 2000 });
+    fireEvent.click(screen.getByRole("button", { name: "Test rematch vote" }));
+    await screen.findByText("Seat gone");
+    await act(async () => { resolvePoll(lobby); await pendingPoll; });
+    expect(screen.getByRole("heading", { name: "Room unavailable" })).toBeDefined();
+    expect(screen.queryByRole("main", { name: "NANA waiting room" })).toBeNull();
+    expect(gameApi.poll).toHaveBeenCalledTimes(2);
   });
 });

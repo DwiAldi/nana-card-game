@@ -1,11 +1,14 @@
 import type { PublicGameState } from "@/types";
 import type { MinMax } from "./game-helper";
+import type { ControlPrecondition } from "./room-recovery";
+import type { ApiErrorCode } from "./server/errors";
 
 export class GameApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
     readonly retryAfterSeconds: number | null = null,
+    readonly code?: ApiErrorCode,
   ) {
     super(message);
     this.name = "GameApiError";
@@ -32,7 +35,9 @@ async function parseResponse(response: Response): Promise<PublicGameState> {
           ? bodyRetry
           : Number.isFinite(headerRetry) ? headerRetry : null)
       : null;
-    throw new GameApiError(safeMessage, response.status, retryAfterSeconds);
+    const code = body && typeof body === "object" && (body as { code?: unknown }).code === "ROOM_SEAT_UNAVAILABLE"
+      ? "ROOM_SEAT_UNAVAILABLE" : undefined;
+    throw new GameApiError(safeMessage, response.status, retryAfterSeconds, code);
   }
   return body as PublicGameState;
 }
@@ -47,16 +52,21 @@ async function action(payload: object): Promise<PublicGameState> {
 }
 
 export const gameApi = {
-  rematchReady: (roomId: string, roundNumber: number, isReady: boolean) => action({ action: "rematch-ready", roomId, roundNumber, isReady }),
-  startRematch: (roomId: string, roundNumber: number) => action({ action: "rematch-start", roomId, roundNumber }),
+  rematchReady: (roomId: string, isReady: boolean, expected: ControlPrecondition) => action({ action: "rematch-ready", roomId, isReady, ...control(expected) }),
+  startRematch: (roomId: string, expected: ControlPrecondition) => action({ action: "rematch-start", roomId, ...control(expected) }),
   host: (name: string) => action({ action: "host", name }),
   join: (roomId: string, name: string) => action({ action: "join", roomId, name }),
-  start: (roomId: string) => action({ action: "start", roomId }),
-  ready: (roomId: string, isReady: boolean) => action({ action: "ready", roomId, isReady }),
-  revealPublic: (roomId: string, cardId: string) =>
-    action({ action: "reveal-public", roomId, cardId }),
-  revealPlayer: (roomId: string, targetPlayerId: string, minMax: MinMax) =>
-    action({ action: "reveal-player", roomId, targetPlayerId, minMax }),
+  start: (roomId: string, expected: ControlPrecondition) => action({ action: "start", roomId, ...control(expected) }),
+  ready: (roomId: string, isReady: boolean, expected: ControlPrecondition) => action({ action: "ready", roomId, isReady, ...control(expected) }),
+  revealPublic: (roomId: string, cardId: string, expected: ControlPrecondition) =>
+    action({ action: "reveal-public", roomId, cardId, ...control(expected) }),
+  revealPlayer: (roomId: string, targetPlayerId: string, minMax: MinMax, expected: ControlPrecondition) =>
+    action({ action: "reveal-player", roomId, targetPlayerId, minMax, ...control(expected) }),
+  substituteBot: (roomId: string, targetPlayerId: string, targetControlRevision: number, expected: ControlPrecondition) =>
+    action({ action: "substitute-bot", roomId, targetPlayerId, targetControlRevision, ...control(expected) }),
+  removeSeat: (roomId: string, targetPlayerId: string, targetControlRevision: number, expected: ControlPrecondition) =>
+    action({ action: "remove-seat", roomId, targetPlayerId, targetControlRevision, ...control(expected) }),
+  requestControl: (roomId: string, expected: ControlPrecondition) => action({ action: "request-control", roomId, ...control(expected) }),
   chat: (roomId: string, message: string) => action({ action: "chat", roomId, message }),
   poll: async (roomId: string) =>
     parseResponse(await fetch(`/api/game-state?id=${encodeURIComponent(roomId)}`, {
@@ -64,3 +74,8 @@ export const gameApi = {
       cache: "no-store",
     })),
 };
+
+// Explicit fields prevent caller objects from smuggling authority into JSON.
+function control(expected: ControlPrecondition): ControlPrecondition {
+  return { roundNumber: expected.roundNumber, controlRevision: expected.controlRevision };
+}

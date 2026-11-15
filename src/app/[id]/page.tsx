@@ -13,35 +13,41 @@ import type { MinMax } from "@/lib/game-helper";
 import type { MultiplayerAction, PublicGameState } from "@/types";
 import { RoomLobby } from "@/features/lobby/RoomLobby";
 import { acceptConfirmedState } from "@/lib/client-game-state";
+import { recoveryOf } from "@/lib/room-recovery";
 
-const GameRoomPage = () => {
+const GameRoomSession = ({ id }: { id: string }) => {
   const router = useRouter();
-  const { id } = useParams<{ id: string }>();
   const [serverState, setServerState] = useState<PublicGameState>();
   const [actionPending, setActionPending] = useState(false);
   const [pollError, setPollError] = useState("");
   const [actionError, setActionError] = useState("");
   const [terminalError, setTerminalError] = useState("");
   const actionEpoch = useRef(0);
+  const pollLifecycle = useRef<{ active: boolean; stop: () => void }>({ active: false, stop: () => {} });
 
   useEffect(() => {
-    let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const lifecycle = { active: true, stop: () => {
+      lifecycle.active = false;
+      if (timer) clearTimeout(timer);
+    } };
+    pollLifecycle.current = lifecycle;
 
     const poll = async () => {
       const epoch = actionEpoch.current;
       try {
         const state = await gameApi.poll(id);
-        if (!active) return;
+        if (!lifecycle.active) return;
         if (epoch === actionEpoch.current) {
           setServerState(current => acceptConfirmedState(current, state));
           setPollError("");
         }
         timer = setTimeout(poll, 1000);
       } catch (error) {
-        if (!active) return;
+        if (!lifecycle.active) return;
         if (epoch !== actionEpoch.current) { timer = setTimeout(poll, 1000); return; }
         if (error instanceof GameApiError && [401, 403, 404].includes(error.status)) {
+          lifecycle.stop();
           setTerminalError(error.message);
           return;
         }
@@ -55,35 +61,51 @@ const GameRoomPage = () => {
     };
 
     void poll();
-    return () => {
-      active = false;
-      if (timer) clearTimeout(timer);
-    };
+    return lifecycle.stop;
   }, [id]);
 
   const act = useCallback(async (action: MultiplayerAction, data?: unknown) => {
-    if (actionPending || pollError || terminalError) return;
+    if (actionPending || pollError || terminalError || !serverState || !pollLifecycle.current.active) return;
+    const viewer = serverState.players.find(player => player.id === serverState.viewerId);
+    if (!viewer || recoveryOf(viewer).excluded ||
+        (recoveryOf(viewer).controller === "bot" && action !== "chat" && action !== "request-control")) return;
+    const expected = { roundNumber: serverState.roundNumber ?? 1, controlRevision: recoveryOf(viewer).controlRevision };
+    const lifecycle = pollLifecycle.current;
     actionEpoch.current += 1;
     setActionPending(true);
     setActionError("");
     try {
-      const payload = (data ?? {}) as Record<string, string>;
-      const next = action === "rematch-ready"
-        ? await gameApi.rematchReady(id, (data as { roundNumber: number }).roundNumber, (data as { isReady: boolean }).isReady)
-        : action === "rematch-start"
-          ? await gameApi.startRematch(id, (data as { roundNumber: number }).roundNumber)
-        : action === "start"
-        ? await gameApi.start(id)
-        : action === "ready"
-          ? await gameApi.ready(id, (data as { isReady: boolean }).isReady)
-        : action === "reveal-public"
-          ? await gameApi.revealPublic(id, payload.cardId)
-          : action === "reveal-player"
-            ? await gameApi.revealPlayer(id, payload.targetPlayerId, payload.minMax as MinMax)
-            : await gameApi.chat(id, payload.message);
+      const payload = (data ?? {}) as { cardId: string; targetPlayerId: string; minMax: MinMax; isReady: boolean; message: string };
+      let next: PublicGameState;
+      switch (action) {
+        case "start": next = await gameApi.start(id, expected); break;
+        case "ready": next = await gameApi.ready(id, payload.isReady, expected); break;
+        case "rematch-ready": next = await gameApi.rematchReady(id, payload.isReady, expected); break;
+        case "rematch-start": next = await gameApi.startRematch(id, expected); break;
+        case "reveal-public": next = await gameApi.revealPublic(id, payload.cardId, expected); break;
+        case "reveal-player": next = await gameApi.revealPlayer(id, payload.targetPlayerId, payload.minMax, expected); break;
+        case "request-control": next = await gameApi.requestControl(id, expected); break;
+        case "substitute-bot":
+        case "remove-seat": {
+          const target = serverState.players.find(player => player.id === payload.targetPlayerId);
+          if (!target) return;
+          const method = action === "substitute-bot" ? gameApi.substituteBot : gameApi.removeSeat;
+          next = await method(id, target.id, recoveryOf(target).controlRevision, expected);
+          break;
+        }
+        case "chat": next = await gameApi.chat(id, payload.message); break;
+        default: { const unreachable: never = action; throw new Error(`Unknown action: ${unreachable}`); }
+      }
+      if (!lifecycle.active) return;
       setServerState(current => acceptConfirmedState(current, next));
     } catch (error) {
+      if (!lifecycle.active) return;
       const message = error instanceof Error ? error.message : "The request failed";
+      if (error instanceof GameApiError && (error.code === "ROOM_SEAT_UNAVAILABLE" || [401, 404].includes(error.status))) {
+        lifecycle.stop();
+        setTerminalError(message);
+        return;
+      }
       if (serverState?.gameStage === "stage:lobby" || serverState?.gameStage === "stage:game-over") setActionError(message);
       else toaster.create({ title: "Action failed", description: message, type: "error",
         duration: 3000, closable: true });
@@ -91,7 +113,7 @@ const GameRoomPage = () => {
       actionEpoch.current += 1;
       setActionPending(false);
     }
-  }, [actionPending, id, pollError, terminalError, serverState?.gameStage]);
+  }, [actionPending, id, pollError, terminalError, serverState]);
 
   return (
     <>
@@ -131,6 +153,11 @@ const GameRoomPage = () => {
       </Box>}
     </>
   );
+};
+
+const GameRoomPage = () => {
+  const { id } = useParams<{ id: string }>();
+  return <GameRoomSession key={id} id={id} />;
 };
 
 export default GameRoomPage;

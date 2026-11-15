@@ -1,4 +1,4 @@
-import type { GameAction } from "./game-engine";
+import type { GameAction, GameExecutionContext } from "./game-engine";
 import { applyGameAction } from "./game-engine";
 import { ApiError, NotFoundError, UnauthorizedError, jsonNoStore, toErrorResponse } from "./errors";
 import type { GameRepository } from "./game-repository";
@@ -16,7 +16,8 @@ import {
 } from "./session";
 import { parseActionInput, validateRoomId, type ActionRequest } from "./validation";
 import { toPublicState } from "./public-state";
-import { findUnrevealedCardId } from "../game-helper";
+import { recoveryOf } from "../room-recovery";
+import { createRoomReconciler } from "./room-reconciliation";
 
 export interface GameApiDependencies {
   readonly config: ServerConfig;
@@ -135,21 +136,20 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
       if (actionLimit) return actionLimit;
       const roomId = input.roomId;
       const engineAction = toEngineAction(input);
-      let selectedCardId: string | undefined;
-      const state = await deps.repository.updateGame(roomId, (current) => {
-        let actionForAttempt = engineAction;
-        if (engineAction.type === "reveal-player") {
-          if (selectedCardId === undefined) {
-            const target = current.players.find(
-              (player) => player.id === engineAction.targetPlayerId,
-            );
-            selectedCardId = target
-              ? findUnrevealedCardId(target.hand, engineAction.minMax)
-              : undefined;
-          }
-          actionForAttempt = { ...engineAction, selectedCardId };
+      // Only chat may derive its tokens from storage: it cannot control play.
+      // Pin even these tokens (and the coordinator) on the first WATCH attempt.
+      const requestNow = now();
+      let reconcile = input.action === "chat" ? undefined : createRoomReconciler(session.playerId, requestNow, {
+        kind: "action", action: engineAction,
+        context: { kind: "human", roundNumber: input.roundNumber, controlRevision: input.controlRevision },
+      });
+      const state = await deps.repository.updateGame(roomId, current => {
+        if (!reconcile) {
+          const owner = current.players.find(player => player.id === session.playerId);
+          const context: GameExecutionContext = { kind: "human", roundNumber: current.roundNumber ?? 1, controlRevision: owner ? recoveryOf(owner).controlRevision : 0 };
+          reconcile = createRoomReconciler(session.playerId, requestNow, { kind: "action", action: engineAction, context });
         }
-        return applyGameAction(current, actionForAttempt, session.playerId, now());
+        return reconcile(current);
       });
       return jsonNoStore(toPublicState(state, session.playerId, now()));
     } catch (error: unknown) {
@@ -180,6 +180,11 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
 
 function toEngineAction(input: Exclude<ActionRequest, { action: "host" | "join" }>): GameAction {
   switch (input.action) {
+    case "substitute-bot":
+    case "remove-seat":
+      return { type: input.action, targetPlayerId: input.targetPlayerId, targetControlRevision: input.targetControlRevision };
+    case "request-control":
+      return { type: "request-control" };
     case "rematch-ready":
       return { type: "rematch-ready", roundNumber: input.roundNumber, isReady: input.isReady };
     case "rematch-start":

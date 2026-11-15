@@ -1,4 +1,5 @@
 import type { MinMax } from "@/lib/game-helper";
+import type { ControlPrecondition } from "@/lib/room-recovery";
 import { BadRequestError } from "./errors";
 
 /**
@@ -24,17 +25,19 @@ export type { MinMax };
 export type ActionRequest =
   | { action: "host"; name: string }
   | { action: "join"; roomId: string; name: string }
-  | { action: "start"; roomId: string }
+  | (ControlPrecondition & ({ action: "start"; roomId: string }
   | { action: "ready"; roomId: string; isReady: boolean }
-  | { action: "rematch-ready"; roomId: string; roundNumber: number; isReady: boolean }
-  | { action: "rematch-start"; roomId: string; roundNumber: number }
+  | { action: "rematch-ready"; roomId: string; isReady: boolean }
+  | { action: "rematch-start"; roomId: string }
+  | { action: "request-control"; roomId: string }
+  | { action: "substitute-bot" | "remove-seat"; roomId: string; targetPlayerId: string; targetControlRevision: number }
   | { action: "reveal-public"; roomId: string; cardId: string }
   | {
       action: "reveal-player";
       roomId: string;
       targetPlayerId: string;
       minMax: MinMax;
-    }
+    }))
   | { action: "chat"; roomId: string; message: string };
 
 /**
@@ -139,6 +142,9 @@ export function validateMinMax(value: unknown): MinMax {
 export function parseActionInput(body: unknown): ActionRequest {
   const input = requireObject(body);
   const action = requireString(input.action);
+  const controlActions = ["start", "ready", "rematch-ready", "rematch-start", "reveal-public", "reveal-player", "substitute-bot", "request-control", "remove-seat"];
+  const context = controlActions.includes(action) ? validateControl(input) : undefined;
+  const fields = (names: string[]) => requireFields(input, context ? [...names, "roundNumber", "controlRevision"] : names);
 
   switch (action) {
     case "host": {
@@ -154,19 +160,18 @@ export function parseActionInput(body: unknown): ActionRequest {
       };
     }
     case "start": {
-      requireFields(input, ["action", "roomId"]);
-      return { action, roomId: validateRoomId(input.roomId) };
+      fields(["action", "roomId"]);
+      return { action, roomId: validateRoomId(input.roomId), ...context! };
     }
     case "ready": {
-      requireFields(input, ["action", "roomId", "isReady"]);
+      fields(["action", "roomId", "isReady"]);
       if (typeof input.isReady !== "boolean") throw new BadRequestError("Invalid ready state");
-      return { action, roomId: validateRoomId(input.roomId), isReady: input.isReady };
+      return { action, roomId: validateRoomId(input.roomId), isReady: input.isReady, ...context! };
     }
     case "rematch-ready":
     case "rematch-start": {
-      requireFields(input, action === "rematch-ready" ? ["action", "roomId", "roundNumber", "isReady"] : ["action", "roomId", "roundNumber"]);
-      if (!Number.isSafeInteger(input.roundNumber) || Number(input.roundNumber) < 1) throw new BadRequestError("Invalid round number");
-      const base = { roomId: validateRoomId(input.roomId), roundNumber: Number(input.roundNumber) };
+      fields(action === "rematch-ready" ? ["action", "roomId", "isReady"] : ["action", "roomId"]);
+      const base = { roomId: validateRoomId(input.roomId), ...context! };
       if (action === "rematch-ready") {
         if (typeof input.isReady !== "boolean") throw new BadRequestError("Invalid ready state");
         return { action, ...base, isReady: input.isReady };
@@ -174,21 +179,33 @@ export function parseActionInput(body: unknown): ActionRequest {
       return { action, ...base };
     }
     case "reveal-public": {
-      requireFields(input, ["action", "roomId", "cardId"]);
+      fields(["action", "roomId", "cardId"]);
       return {
         action,
         roomId: validateRoomId(input.roomId),
         cardId: validateCardId(input.cardId),
+        ...context!,
       };
     }
     case "reveal-player": {
-      requireFields(input, ["action", "roomId", "targetPlayerId", "minMax"]);
+      fields(["action", "roomId", "targetPlayerId", "minMax"]);
       return {
         action,
         roomId: validateRoomId(input.roomId),
         targetPlayerId: validateTargetPlayerId(input.targetPlayerId),
         minMax: validateMinMax(input.minMax),
+        ...context!,
       };
+    }
+    case "request-control": {
+      fields(["action", "roomId"]);
+      return { action, roomId: validateRoomId(input.roomId), ...context! };
+    }
+    case "substitute-bot":
+    case "remove-seat": {
+      fields(["action", "roomId", "targetPlayerId", "targetControlRevision"]);
+      if (!Number.isSafeInteger(input.targetControlRevision) || Number(input.targetControlRevision) < 0) throw new BadRequestError("Invalid target controller revision. Refresh the room.");
+      return { action, roomId: validateRoomId(input.roomId), ...context!, targetPlayerId: validateTargetPlayerId(input.targetPlayerId), targetControlRevision: Number(input.targetControlRevision) };
     }
     case "chat": {
       requireFields(input, ["action", "roomId", "message"]);
@@ -201,4 +218,12 @@ export function parseActionInput(body: unknown): ActionRequest {
     default:
       throw new BadRequestError("Unknown action");
   }
+}
+
+function validateControl(input: Record<string, unknown>): ControlPrecondition {
+  if (!Number.isSafeInteger(input.roundNumber) || Number(input.roundNumber) < 1 ||
+      !Number.isSafeInteger(input.controlRevision) || Number(input.controlRevision) < 0) {
+    throw new BadRequestError("Missing or invalid round/controller precondition. Refresh the room.");
+  }
+  return { roundNumber: Number(input.roundNumber), controlRevision: Number(input.controlRevision) };
 }

@@ -187,9 +187,9 @@ describe("rematch consent", () => {
   });
 
   test("strict input permits only current-round rematch intent, never client scores", () => {
-    expect(parseActionInput({ action: "rematch-ready", roomId: "phasefour1", roundNumber: 1, isReady: true })).toEqual({ action: "rematch-ready", roomId: "phasefour1", roundNumber: 1, isReady: true });
-    expect(parseActionInput({ action: "rematch-start", roomId: "phasefour1", roundNumber: 1 })).toEqual({ action: "rematch-start", roomId: "phasefour1", roundNumber: 1 });
-    for (const roundNumber of [0, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1]) expect(() => parseActionInput({ action: "rematch-start", roomId: "phasefour1", roundNumber })).toThrow();
-    expect(() => parseActionInput({ action: "rematch-ready", roomId: "phasefour1", roundNumber: 1, isReady: true, wins: 99 })).toThrow();
+    expect(parseActionInput({ action: "rematch-ready", roomId: "phasefour1", roundNumber: 1, controlRevision: 0, isReady: true })).toEqual({ action: "rematch-ready", roomId: "phasefour1", roundNumber: 1, controlRevision: 0, isReady: true });
+    expect(parseActionInput({ action: "rematch-start", roomId: "phasefour1", roundNumber: 1, controlRevision: 0 })).toEqual({ action: "rematch-start", roomId: "phasefour1", roundNumber: 1, controlRevision: 0 });
+    for (const roundNumber of [0, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1]) expect(() => parseActionInput({ action: "rematch-start", roomId: "phasefour1", roundNumber, controlRevision: 0 })).toThrow();
+    expect(() => parseActionInput({ action: "rematch-ready", roomId: "phasefour1", roundNumber: 1, controlRevision: 0, isReady: true, wins: 99 })).toThrow();
   });
 });

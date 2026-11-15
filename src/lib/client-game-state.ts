@@ -7,5 +7,8 @@ export function acceptConfirmedState(current: PublicGameState | undefined, incom
   if (nextRound < oldRound) return current;
   const stages: Record<string, number> = { "stage:lobby": 0, "stage:in-game": 1, "stage:game-over": 2 };
   if (nextRound === oldRound && (stages[incoming.gameStage] ?? 0) < (stages[current.gameStage] ?? 0)) return current;
+  if (current.revision !== undefined && (incoming.revision === undefined || incoming.revision < current.revision)) return current;
+  if (incoming.revision === current.revision && current.serverNow !== undefined &&
+      (incoming.serverNow === undefined || incoming.serverNow < current.serverNow)) return current;
   return incoming;
 }

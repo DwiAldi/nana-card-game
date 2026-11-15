@@ -343,7 +343,7 @@ describe("authorization", () => {
       expectInputUnchanged(
         lobby,
         () => applyGameAction(lobby, action, STRANGER, NOW),
-        /not in this game/,
+        /no longer seated/,
       );
     }
 
@@ -360,7 +360,7 @@ describe("authorization", () => {
       expectInputUnchanged(
         playing,
         () => applyGameAction(playing, action, STRANGER, NOW),
-        /not in this game/,
+        /no longer seated/,
       );
     }
   });
@@ -644,7 +644,7 @@ describe("chat", () => {
     const state = lobbyState([P1]);
     expect(() =>
       applyGameAction(state, { type: "chat", message: "hello" }, STRANGER, NOW),
-    ).toThrow(/not in this game/);
+    ).toThrow(/no longer seated/);
   });
 });
 
@@ -712,7 +712,7 @@ describe("settlement", () => {
     expectInputUnchanged(
       state,
       () => settleIfOverdue(state, STRANGER, NOW + SETTLE_DELAY_MS + 1),
-      /not in this game/,
+      /no longer seated/,
     );
   });
 

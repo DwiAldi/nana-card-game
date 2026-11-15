@@ -1,6 +1,6 @@
 import type { Player, ServerState } from "@/types";
 import { reconnectGraceEndsAt, recoveryOf } from "@/lib/room-recovery";
-import { ForbiddenError } from "./errors";
+import { RoomSeatUnavailableError } from "./errors";
 import { isConnected, LOBBY_HEARTBEAT_MS, presenceBaseline } from "./lobby-state";
 
 export function graceEndsAt(state: ServerState, player: Player): number {
@@ -28,7 +28,7 @@ export function initializeRecovery(state: ServerState, now: number): ServerState
 
 export function recordOwnerHeartbeat(state: ServerState, ownerId: string, now: number): ServerState {
   const owner = state.players.find(player => player.id === ownerId);
-  if (!owner || recoveryOf(owner).excluded) throw new ForbiddenError("Seat is unavailable");
+  if (!owner || recoveryOf(owner).excluded) throw new RoomSeatUnavailableError();
   const next = initializeRecovery(state, now);
   // A backwards clock must not turn a future heartbeat into fresh presence.
   if (owner.lastSeenAt !== undefined && owner.lastSeenAt > now) return next;

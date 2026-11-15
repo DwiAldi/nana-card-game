@@ -1,6 +1,6 @@
 import type { ServerState } from "@/types";
 import { recoveryOf, type ControlPrecondition } from "@/lib/room-recovery";
-import { ConflictError, ForbiddenError } from "./errors";
+import { ConflictError, ForbiddenError, RoomSeatUnavailableError } from "./errors";
 import { isConnected } from "./lobby-state";
 import { graceEndsAt, initializeRecovery, nextControlRevision, reconcileRecovery } from "./recovery-state";
 
@@ -17,7 +17,7 @@ export function applyRecoveryAction(
   now: number,
 ): ServerState {
   const actor = state.players.find(player => player.id === actorId);
-  if (!actor || recoveryOf(actor).excluded) throw new ForbiddenError("Seat is unavailable");
+  if (!actor || recoveryOf(actor).excluded) throw new RoomSeatUnavailableError();
   if (!Number.isSafeInteger(expected.roundNumber) || expected.roundNumber < 1 ||
       !Number.isSafeInteger(expected.controlRevision) || expected.controlRevision < 0 ||
       expected.roundNumber !== (state.roundNumber ?? 1) ||
@@ -43,7 +43,7 @@ export function applyRecoveryAction(
     throw new ForbiddenError("Only the connected human host can manage seats");
   }
   const target = next.players.find(player => player.id === intent.targetPlayerId);
-  if (!target || recoveryOf(target).excluded) throw new ForbiddenError("Seat is unavailable");
+  if (!target || recoveryOf(target).excluded) throw new ConflictError("Target seat is unavailable. Refresh the room.");
   if (!Number.isSafeInteger(intent.targetControlRevision) || intent.targetControlRevision < 0 ||
       intent.targetControlRevision !== recoveryOf(target).controlRevision) {
     throw new ConflictError("Seat control changed. Refresh the room.");

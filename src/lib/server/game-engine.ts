@@ -13,7 +13,7 @@ import {
   type MinMax,
 } from "@/lib/game-helper";
 import { GAME_RULES } from "@/lib/rules";
-import { BadRequestError, ConflictError, ForbiddenError } from "./errors";
+import { BadRequestError, ConflictError, ForbiddenError, RoomSeatUnavailableError } from "./errors";
 import { startBlocker } from "./lobby-state";
 import { isConnected } from "./lobby-state";
 import { finalizeRoundResult } from "./round-result";
@@ -148,7 +148,7 @@ function buildDeck(
 function requireMember(state: ServerState, playerId: string) {
   const member = state.players.find((player) => player.id === playerId);
   if (!member || recoveryOf(member).excluded) {
-    throw new ForbiddenError("You are not in this game");
+    throw new RoomSeatUnavailableError();
   }
   return member;
 }

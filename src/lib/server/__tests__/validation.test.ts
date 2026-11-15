@@ -27,6 +27,7 @@ const productionConfig: ServerConfig = {
   appOrigin: "https://cards.example.com",
   sessionTtlSeconds: 3600,
 };
+const CONTROL = { roundNumber: 1, controlRevision: 0 };
 
 const developmentConfig: ServerConfig = {
   nodeEnv: "development",
@@ -78,14 +79,34 @@ const originRequest = (
 };
 
 describe("action parsing", () => {
+  it("requires displayed controller and round tokens for every control action", () => {
+    for (const action of ["start", "ready", "rematch-ready", "rematch-start", "reveal-public", "reveal-player", "substitute-bot", "request-control", "remove-seat"]) {
+      const base = { action, roomId: "room1234", ...(action.endsWith("ready") ? { isReady: true } : {}),
+        ...(action === "reveal-public" ? { cardId: "a".repeat(24) } : {}),
+        ...(["reveal-player", "substitute-bot", "remove-seat"].includes(action) ? { targetPlayerId: "a".repeat(32) } : {}),
+        ...(action === "reveal-player" ? { minMax: "min" } : {}),
+        ...(["substitute-bot", "remove-seat"].includes(action) ? { targetControlRevision: 4 } : {}) };
+      expect(() => parseActionInput(base)).toThrow(/refresh/i);
+      const valid = { ...base, roundNumber: 2, controlRevision: 3 };
+      expect(parseActionInput(valid)).toEqual(valid);
+      for (const key of ["roundNumber", "controlRevision"]) {
+        for (const value of [undefined, null, "2", -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+          expect(() => parseActionInput({ ...valid, [key]: value })).toThrow(BadRequestError);
+        }
+      }
+      for (const key of ["kind", "actorId", "isHost", "botDueAt", "controller", "revision"]) {
+        expect(() => parseActionInput({ ...valid, [key]: "bot" })).toThrow(BadRequestError);
+      }
+    }
+  });
   it("accepts only an authenticated caller's desired ready boolean", () => {
-    expect(parseActionInput({ action: "ready", roomId: "m3xk9p2f", isReady: true }))
-      .toEqual({ action: "ready", roomId: "m3xk9p2f", isReady: true });
-    expect(() => parseActionInput({ action: "ready", roomId: "m3xk9p2f", isReady: "true" }))
+    expect(parseActionInput({ action: "ready", roomId: "m3xk9p2f", isReady: true, ...CONTROL }))
+      .toEqual({ action: "ready", roomId: "m3xk9p2f", isReady: true, ...CONTROL });
+    expect(() => parseActionInput({ action: "ready", roomId: "m3xk9p2f", isReady: "true", ...CONTROL }))
       .toThrow(BadRequestError);
-    expect(() => parseActionInput({ action: "ready", roomId: "m3xk9p2f", isReady: false, playerId: "x" }))
+    expect(() => parseActionInput({ action: "ready", roomId: "m3xk9p2f", isReady: false, playerId: "x", ...CONTROL }))
       .toThrow(BadRequestError);
-    expect(() => parseActionInput({ action: "ready", roomId: "m3xk9p2f", isReady: true, lastSeenAt: 5 }))
+    expect(() => parseActionInput({ action: "ready", roomId: "m3xk9p2f", isReady: true, lastSeenAt: 5, ...CONTROL }))
       .toThrow(BadRequestError);
   });
   it("parses a host action with only a player name", () => {
@@ -101,18 +122,19 @@ describe("action parsing", () => {
     ).toEqual({ action: "join", roomId: "m3xk9p2f", name: "Aldi" });
   });
 
-  it("parses a start action with room id only", () => {
-    expect(parseActionInput({ action: "start", roomId: "m3xk9p2f" })).toEqual({
+  it("parses a start action with displayed control tokens", () => {
+    expect(parseActionInput({ action: "start", roomId: "m3xk9p2f", ...CONTROL })).toEqual({
       action: "start",
       roomId: "m3xk9p2f",
+      ...CONTROL,
     });
   });
 
   it("parses a public reveal action with room and card id", () => {
     const cardId = "0123456789abcdef01234567";
     expect(
-      parseActionInput({ action: "reveal-public", roomId: "m3xk9p2f", cardId }),
-    ).toEqual({ action: "reveal-public", roomId: "m3xk9p2f", cardId });
+      parseActionInput({ action: "reveal-public", roomId: "m3xk9p2f", cardId, ...CONTROL }),
+    ).toEqual({ action: "reveal-public", roomId: "m3xk9p2f", cardId, ...CONTROL });
   });
 
   it("parses a player reveal action with room, target player and min/max", () => {
@@ -122,12 +144,14 @@ describe("action parsing", () => {
         roomId: "m3xk9p2f",
         targetPlayerId: "a".repeat(32),
         minMax: "min",
+        ...CONTROL,
       }),
     ).toEqual({
       action: "reveal-player",
       roomId: "m3xk9p2f",
       targetPlayerId: "a".repeat(32),
       minMax: "min",
+      ...CONTROL,
     });
   });
 
@@ -184,7 +208,7 @@ describe("action parsing", () => {
 
   it("rejects any unexpected property on every action", () => {
     expect(() =>
-      parseActionInput({ action: "start", roomId: "m3xk9p2f", extra: true }),
+      parseActionInput({ action: "start", roomId: "m3xk9p2f", extra: true, ...CONTROL }),
     ).toThrow(BadRequestError);
     expect(() =>
       parseActionInput({ action: "chat", roomId: "m3xk9p2f", message: "hi", name: "x" }),
@@ -303,6 +327,7 @@ describe("field validators", () => {
         roomId: "m3xk9p2f",
         targetPlayerId: "a".repeat(32),
         minMax: "middle",
+        ...CONTROL,
       }),
     ).toThrow(BadRequestError);
   });

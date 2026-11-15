@@ -6,10 +6,12 @@
  * map them through {@link toErrorResponse} to a generic 503 instead.
  */
 
+export type ApiErrorCode = "ROOM_SEAT_UNAVAILABLE";
+
 export class ApiError extends Error {
   readonly status: number;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, readonly code?: ApiErrorCode) {
     super(message);
     this.name = "ApiError";
     this.status = status;
@@ -38,9 +40,15 @@ export class UnauthorizedError extends ApiError {
 }
 
 export class ForbiddenError extends ApiError {
-  constructor(message = "Forbidden") {
-    super(403, message);
+  constructor(message = "Forbidden", code?: ApiErrorCode) {
+    super(403, message, code);
     this.name = "ForbiddenError";
+  }
+}
+
+export class RoomSeatUnavailableError extends ForbiddenError {
+  constructor() {
+    super("You are no longer seated in this room.", "ROOM_SEAT_UNAVAILABLE");
   }
 }
 
@@ -76,7 +84,7 @@ export function jsonNoStore(data: unknown, status = 200): Response {
  */
 export function toErrorResponse(error: unknown): Response {
   if (error instanceof ApiError) {
-    return jsonNoStore({ error: error.message }, error.status);
+    return jsonNoStore({ error: error.message, ...(error.code === "ROOM_SEAT_UNAVAILABLE" ? { code: error.code } : {}) }, error.status);
   }
   return jsonNoStore({ error: storageFailureMessage }, 503);
 }
