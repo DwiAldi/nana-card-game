@@ -204,10 +204,12 @@ describeWithRedis("redis game repository", () => {
     await admin.set(gameKey(created.gameId), JSON.stringify(legacy), { expiration: { type: "PX", value: 20000 } });
     const before = await ttlOf(created.gameId);
     const clean = await repository.readGame(created.gameId);
-    expect(clean).toEqual(created);
+    const cleaned = { ...created, revision: created.revision! + 1 };
+    expect(clean).toEqual(cleaned);
     const stored = JSON.parse((await admin.get(gameKey(created.gameId)))!);
     expect(stored).not.toHaveProperty("history");
-    expect(stored).toEqual(created);
+    expect(stored).toEqual(cleaned);
+    expect(await repository.readGame(created.gameId)).toEqual(cleaned);
     expect(await ttlOf(created.gameId)).toBeGreaterThan(0);
     expect(await ttlOf(created.gameId)).toBeLessThanOrEqual(before);
   });
@@ -534,13 +536,13 @@ describeWithRedis("redis game repository", () => {
     expect(revealedCards(afterSettlement)).toHaveLength(0);
     for (const state of settled) expect(state).not.toHaveProperty("history");
     if (!afterSettlement) throw new Error("Missing persisted room");
-    const hostView = toPublicState(afterSettlement, HOST_ID);
-    const guestView = toPublicState(afterSettlement, GUEST_ID);
+    const hostView = toPublicState(afterSettlement, HOST_ID, settleAt);
+    const guestView = toPublicState(afterSettlement, GUEST_ID, settleAt);
     const reconnected = await repository.readGame(roomId);
     if (!reconnected) throw new Error("Missing reconnected snapshot");
     expect(hostView).not.toHaveProperty("history");
     expect(guestView).not.toHaveProperty("history");
-    expect(toPublicState(reconnected, HOST_ID)).toEqual(hostView);
+    expect(toPublicState(reconnected, HOST_ID, settleAt)).toEqual(hostView);
     expect(await ttlOf(roomId)).toBeGreaterThan(0);
   });
 
