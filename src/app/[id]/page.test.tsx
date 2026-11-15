@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublicGameState, MultiplayerAction } from "@/types";
 import GameRoomPage from "./page";
 import { gameApi, GameApiError } from "@/lib/client-api";
+import { estimateServerNow, recordResponseTiming } from "@/lib/client-server-clock";
 
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -31,6 +32,48 @@ const lobby: PublicGameState = {
 
 describe("room stage presentation", () => {
   beforeEach(() => { vi.resetAllMocks(); vi.mocked(gameApi.poll).mockResolvedValue(lobby); });
+
+  it("dispatches a visibly enabled reaction after faster snapshots lower the raw estimate and an older game callback returns last", async () => {
+    vi.useFakeTimers();
+    let view: ReturnType<typeof render> | undefined;
+    try {
+      const slow: PublicGameState = { ...lobby, gameStage: "stage:game-over", revision: 1, serverNow: 1000,
+        players: [{ ...lobby.players[0], reaction: { id: "old", kind: "nice", expiresAt: 2500 } }] };
+      await act(async () => { vi.advanceTimersByTime(2000); });
+      recordResponseTiming(slow, 0, performance.now());
+      expect(estimateServerNow(slow)).toBe(3000);
+      let resolveFastPoll!: (state: PublicGameState) => void;
+      let resolveOlderGame!: (state: PublicGameState) => void;
+      vi.mocked(gameApi.poll).mockResolvedValueOnce(slow).mockReturnValueOnce(new Promise(resolve => { resolveFastPoll = resolve; }));
+      vi.mocked(gameApi.rematchReady).mockReturnValue(new Promise(resolve => { resolveOlderGame = resolve; }));
+      vi.mocked(gameApi.react).mockRejectedValue(new GameApiError("Server cooldown remains authoritative", 429, 2));
+      await act(async () => { view = render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>); });
+      fireEvent.click(screen.getByRole("button", { name: "Test rematch vote" }));
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(gameApi.poll).toHaveBeenCalledTimes(2);
+      const fast: PublicGameState = { ...slow, revision: 3, roundNumber: 2, serverNow: 1100,
+        players: slow.players.map(player => ({ ...player, recovery: { controller: "human", controlRevision: 7, excluded: false, returnRequested: false } })) };
+      await act(async () => {
+        vi.advanceTimersByTime(10);
+        recordResponseTiming(fast, 3000, performance.now());
+        resolveFastPoll(fast);
+      });
+      const olderGame = { ...slow, revision: 2, serverNow: 1050 };
+      recordResponseTiming(olderGame, 2000, performance.now());
+      await act(async () => { resolveOlderGame(olderGame); });
+      // The room clock stayed above 4000, but the latest snapshot alone estimates 1110.
+      expect(estimateServerNow(fast)).toBe(1110);
+      const trigger = screen.getByRole("button", { name: "React" });
+      expect(trigger.getAttribute("aria-disabled")).toBe("false");
+      fireEvent.click(trigger);
+      const choice = screen.getByRole("button", { name: "Wow!" }) as HTMLButtonElement;
+      expect(choice.disabled).toBe(false);
+      await act(async () => { fireEvent.click(choice); });
+      expect(gameApi.react).toHaveBeenCalledWith("room1234", "wow", { roundNumber: 2, controlRevision: 7 });
+      expect(screen.getByRole("alert").textContent).toBe("Server cooldown remains authoritative");
+      expect(trigger.getAttribute("aria-disabled")).toBe("true");
+    } finally { view?.unmount(); vi.useRealTimers(); }
+  });
 
   it("social pending does not block legal reveals and older social replies cannot roll back gameplay", async () => {
     const state = { ...lobby, revision: 1, serverNow: 1000, gameStage: "stage:in-game" as const };

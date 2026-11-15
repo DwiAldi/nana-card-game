@@ -19,7 +19,6 @@ import { RecoveryAnnouncements } from "@/features/room-recovery/RecoveryAnnounce
 import { ReactionPicker } from "@/features/reactions/ReactionPicker";
 import { ReactionAnnouncements } from "@/features/reactions/ReactionAnnouncements";
 import type { ReactionKind } from "@/lib/reactions";
-import { estimateServerNow } from "@/lib/client-server-clock";
 
 const GameRoomSession = ({ id }: { id: string }) => {
   const router = useRouter();
@@ -133,8 +132,9 @@ const GameRoomSession = ({ id }: { id: string }) => {
     if (reactionInFlight.current || performance.now() < cooldownDeadline.current || pollError || terminalError || !serverState || !pollLifecycle.current.active) return;
     const viewer = serverState.players.find(player => player.id === serverState.viewerId);
     if (!viewer || !viewer.isConnected || recoveryOf(viewer).excluded || recoveryOf(viewer).controller !== "human") return;
-    const now = estimateServerNow(serverState) ?? 0;
-    if ((viewer.reaction?.expiresAt ?? 0) > now) return;
+    // The picker uses the shared room clock's monotonic floor for local expiry.
+    // A newer snapshot's raw estimate can be lower; do not re-gate it here.
+    // The server atomically enforces the authoritative seat cooldown.
     const expected = { roundNumber: serverState.roundNumber ?? 1, controlRevision: recoveryOf(viewer).controlRevision };
     const lifecycle = pollLifecycle.current;
     reactionInFlight.current = true;
