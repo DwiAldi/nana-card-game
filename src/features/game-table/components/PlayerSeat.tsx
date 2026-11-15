@@ -1,7 +1,8 @@
 import NanaCard from "@/components/NanaCard";
 import { RecoveryBadge } from "@/features/room-recovery/RecoveryBadge";
+import { ReactionBubble } from "@/features/reactions/ReactionBubble";
 import type { PublicCard, PublicPlayer } from "@/types";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { layoutHand } from "../model/hand-layout";
 import type { SeatPosition } from "../model/seat-layout";
 import styles from "./game-table.module.css";
@@ -17,6 +18,7 @@ interface PlayerSeatProps {
   /** A reveal is in flight; the controls stay visible but inert. */
   revealPending: boolean;
   onReveal: (minMax: MinMax) => void;
+  reactionControls?: ReactNode;
 }
 
 /**
@@ -44,6 +46,7 @@ export function PlayerSeat({
   canReveal,
   revealPending,
   onReveal,
+  reactionControls,
 }: PlayerSeatProps) {
   const hand = player.hand.filter((card) => card.id !== "");
   const collected = player.collection.filter((card) => card.id !== "");
@@ -100,6 +103,7 @@ export function PlayerSeat({
             {isViewer ? " (You)" : ""}
             {player.isHost ? " · Host" : ""}
           </h2>
+          <ReactionBubble player={player} />
           <RecoveryBadge player={player} />
           {player.isPlaying && <p>Active turn</p>}
         </div>
@@ -198,6 +202,7 @@ export function PlayerSeat({
           );
         })}
       </div>
+      {reactionControls}
     </section>
   );
 }

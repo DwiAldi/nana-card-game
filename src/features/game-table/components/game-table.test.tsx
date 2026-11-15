@@ -12,9 +12,28 @@ import { ChallengeRibbon } from "./ChallengeRibbon";
 import { TurnHud } from "./TurnHud";
 import { PlayerSeat } from "./PlayerSeat";
 import { GameTable } from "./GameTable";
+import { RecoveryClock } from "@/features/room-recovery/RoomRecovery";
 
 const renderCard = (card: ReactNode) =>
   render(<ChakraProvider value={defaultSystem}>{card}</ChakraProvider>);
+
+test("viewer social controls live beside the hand and sending/expiry preserve all card nodes", () => {
+  vi.useFakeTimers();
+  try {
+    const player: PublicPlayer = { id: "me", name: "Maya", seat: 1, isHost: true, isConnected: true, isReady: false, isWinner: false, isPlaying: true, hand: [{ id: "own", number: 7, isRevealed: false }], collection: [] };
+    const state: PublicGameState = { gameId: "r", viewerId: "me", gameStage: "stage:in-game", gameSubStage: "sub:playing", timestamp: 1, serverNow: 1000, players: [player, { ...player, id: "guest", seat: 2, name: "Guest", isHost: false, isPlaying: false, hand: [] }], publicCards: [{ id: "public", isRevealed: false }], messages: [] };
+    const tree = (s: PublicGameState) => <ChakraProvider value={defaultSystem}><RecoveryClock state={s}><GameTable state={s} actionPending={false} onAction={vi.fn()} reactionControls={<button>React</button>} /></RecoveryClock></ChakraProvider>;
+    const view = render(tree(state)); const images = [...view.container.querySelectorAll("img")];
+    const expectSameImages = () => { expect(view.container.querySelectorAll("img")).toHaveLength(images.length); view.container.querySelectorAll("img").forEach((image, index) => expect(image).toBe(images[index])); };
+    expect(screen.getByRole("button", { name: "React" }).closest("[data-viewer]")).not.toBeNull();
+    const next = structuredClone(state); next.players[0].reaction = { id: "new", kind: "nice", expiresAt: 2250 };
+    view.rerender(tree(next)); expect(screen.getByText("Nice one!")).toBeDefined();
+    expectSameImages();
+    act(() => vi.advanceTimersByTime(1250)); expect(screen.queryByText("Nice one!")).toBeNull();
+    expectSameImages();
+    view.unmount();
+  } finally { vi.useRealTimers(); }
+});
 
 test("uses the approved local table texture with a solid-color fallback", () => {
   const css = readFileSync(resolve("src/features/game-table/components/game-table.module.css"), "utf8");

@@ -2,7 +2,7 @@
 
 import NanaCard from "@/components/NanaCard";
 import type { MultiplayerAction, PublicCard, PublicGameState } from "@/types";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { createMultiplayerTableView } from "../model/game-table-view";
 import { createSeatLayout } from "../model/seat-layout";
 import { ChallengeRibbon } from "./ChallengeRibbon";
@@ -14,6 +14,7 @@ interface GameTableProps {
   state: PublicGameState;
   actionPending: boolean;
   onAction: (action: MultiplayerAction, data?: unknown) => void;
+  reactionControls?: ReactNode;
 }
 
 type RevealedCard = Extract<PublicCard, { isRevealed: true }>;
@@ -45,7 +46,7 @@ const reconcileChallengeCards = (
   return [...retained, ...newlyRevealed].slice(0, 3);
 };
 
-export function GameTable({ state, actionPending, onAction }: GameTableProps) {
+export function GameTable({ state, actionPending, onAction, reactionControls }: GameTableProps) {
   const view = useMemo(() => createMultiplayerTableView(state), [state]);
   const seats = useMemo(
     () => createSeatLayout(state.players, state.viewerId),
@@ -170,6 +171,7 @@ export function GameTable({ state, actionPending, onAction }: GameTableProps) {
               onReveal={(minMax) =>
                 revealFromPlayer(viewerSeat.player.id, minMax)
               }
+              reactionControls={reactionControls}
             />
           ) : (
             <p className={styles.waiting}>Waiting for players</p>

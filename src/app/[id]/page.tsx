@@ -16,6 +16,10 @@ import { acceptConfirmedState } from "@/lib/client-game-state";
 import { recoveryOf } from "@/lib/room-recovery";
 import { RoomRecovery, RecoveryClock } from "@/features/room-recovery/RoomRecovery";
 import { RecoveryAnnouncements } from "@/features/room-recovery/RecoveryAnnouncements";
+import { ReactionPicker } from "@/features/reactions/ReactionPicker";
+import { ReactionAnnouncements } from "@/features/reactions/ReactionAnnouncements";
+import type { ReactionKind } from "@/lib/reactions";
+import { estimateServerNow } from "@/lib/client-server-clock";
 
 const GameRoomSession = ({ id }: { id: string }) => {
   const router = useRouter();
@@ -25,6 +29,11 @@ const GameRoomSession = ({ id }: { id: string }) => {
   const [actionError, setActionError] = useState("");
   const [recoveryError, setRecoveryError] = useState("");
   const [terminalError, setTerminalError] = useState("");
+  const [reactionPending, setReactionPending] = useState(false);
+  const [reactionError, setReactionError] = useState("");
+  const [reactionCooldown, setReactionCooldown] = useState<number>();
+  const reactionInFlight = useRef(false);
+  const cooldownDeadline = useRef(0);
   const actionEpoch = useRef(0);
   const pollLifecycle = useRef<{ active: boolean; stop: () => void }>({ active: false, stop: () => {} });
 
@@ -120,10 +129,47 @@ const GameRoomSession = ({ id }: { id: string }) => {
     }
   }, [actionPending, id, pollError, terminalError, serverState]);
 
+  const sendReaction = useCallback(async (kind: ReactionKind) => {
+    if (reactionInFlight.current || performance.now() < cooldownDeadline.current || pollError || terminalError || !serverState || !pollLifecycle.current.active) return;
+    const viewer = serverState.players.find(player => player.id === serverState.viewerId);
+    if (!viewer || !viewer.isConnected || recoveryOf(viewer).excluded || recoveryOf(viewer).controller !== "human") return;
+    const now = estimateServerNow(serverState) ?? 0;
+    if ((viewer.reaction?.expiresAt ?? 0) > now) return;
+    const expected = { roundNumber: serverState.roundNumber ?? 1, controlRevision: recoveryOf(viewer).controlRevision };
+    const lifecycle = pollLifecycle.current;
+    reactionInFlight.current = true;
+    setReactionPending(true); setReactionError("");
+    try {
+      const next = await gameApi.react(id, kind, expected);
+      if (!lifecycle.active) return;
+      setServerState(current => acceptConfirmedState(current, next));
+    } catch (error) {
+      if (!lifecycle.active) return;
+      const message = error instanceof Error ? error.message : "The reaction could not be sent";
+      if (error instanceof GameApiError && (error.code === "ROOM_SEAT_UNAVAILABLE" || [401, 404].includes(error.status))) {
+        lifecycle.stop(); setTerminalError(message); return;
+      }
+      if (error instanceof GameApiError && error.status === 429) {
+        const seconds = error.retryAfterSeconds;
+        const requested = Math.max(1, typeof seconds === "number" && Number.isFinite(seconds) ? seconds : 1) * 1000;
+        const monotonicNow = performance.now();
+        const duration = Number.isFinite(requested) && requested <= Number.MAX_SAFE_INTEGER - monotonicNow ? requested : 1000;
+        cooldownDeadline.current = monotonicNow + duration;
+        setReactionCooldown(cooldownDeadline.current);
+      }
+      setReactionError(message);
+    } finally {
+      reactionInFlight.current = false;
+      if (lifecycle.active) setReactionPending(false);
+    }
+  }, [id, pollError, terminalError, serverState]);
+
   const recovery = serverState && <RoomRecovery state={serverState} onAction={act} actionPending={actionPending} connectionError={pollError} actionError={recoveryError} />;
+  const reactionControls = serverState && <ReactionPicker state={serverState} pending={reactionPending} onReaction={sendReaction} connectionError={pollError} error={reactionError} cooldownUntil={reactionCooldown} />;
   const content = (
     <>
       {serverState && !terminalError && <RecoveryAnnouncements state={serverState} connectionError={pollError} />}
+      {serverState && !terminalError && <ReactionAnnouncements state={serverState} connectionError={pollError} />}
       {terminalError ? (
         <main style={{ minHeight: "100dvh", display: "grid", placeContent: "center", padding: "1rem", textAlign: "center" }}>
           <h1>Room unavailable</h1>
@@ -133,9 +179,9 @@ const GameRoomSession = ({ id }: { id: string }) => {
       ) : serverState?.gameStage === "stage:lobby" ? (
         <RoomLobby state={serverState} onReady={(isReady) => void act("ready", { isReady })}
           onStart={() => void act("start")} actionPending={actionPending}
-          connectionError={pollError} actionError={actionError}>{recovery}</RoomLobby>
+          connectionError={pollError} actionError={actionError} reactionControls={reactionControls}>{recovery}</RoomLobby>
       ) : serverState ? (
-        <GameMain serverState={serverState} act={act} actionPending={actionPending} connectionError={pollError} actionError={actionError}>{recovery}</GameMain>
+        <GameMain serverState={serverState} act={act} actionPending={actionPending} connectionError={pollError} actionError={actionError} reactionControls={reactionControls}>{recovery}</GameMain>
       ) : (
         <main style={{ minHeight: "100dvh", display: "grid", placeContent: "center" }} role="status">
           {pollError || "Loading room…"}
@@ -160,7 +206,7 @@ const GameRoomSession = ({ id }: { id: string }) => {
       </Box>}
     </>
   );
-  return serverState && !terminalError ? <RecoveryClock state={serverState}>{content}</RecoveryClock> : content;
+  return serverState && !terminalError ? <RecoveryClock state={serverState} cooldownUntil={reactionCooldown}>{content}</RecoveryClock> : content;
 };
 
 const GameRoomPage = () => {

@@ -7,6 +7,7 @@ import { getLobbySeats, initials, lobbyDeal, publicStartBlocker } from "./lobby-
 import styles from "./lobby.module.css";
 import { RecoveryBadge } from "@/features/room-recovery/RecoveryBadge";
 import { humanControls } from "@/features/room-recovery/recovery-view";
+import { ReactionBubble } from "@/features/reactions/ReactionBubble";
 
 interface RoomLobbyProps {
   state: PublicGameState;
@@ -16,10 +17,11 @@ interface RoomLobbyProps {
   connectionError?: string;
   actionError?: string;
   children?: ReactNode;
+  reactionControls?: ReactNode;
 }
 
 export function RoomLobby({
-  state, onReady, onStart, actionPending, connectionError, actionError, children,
+  state, onReady, onStart, actionPending, connectionError, actionError, children, reactionControls,
 }: RoomLobbyProps) {
   const [copyMessage, setCopyMessage] = useState("");
   const viewer = state.players.find((player) => player.id === state.viewerId);
@@ -63,6 +65,7 @@ export function RoomLobby({
               <span className={styles.seatText}>
                 {player ? <>
                   <strong title={player.name}>{player.name}{player.id === state.viewerId ? " (you)" : ""}</strong>
+                  <ReactionBubble player={player} />
                   <small className={styles.seatStatus}>
                     {player.isHost ? "Host · " : player.isReady ? "Ready · " : "Not ready · "}
                     <RecoveryBadge player={player} />
@@ -100,6 +103,7 @@ export function RoomLobby({
                 disabled={disabled}>{viewer.isReady ? "Not ready" : "Ready"}</button>
             ) : null}
             {actionError && <p className={styles.error} role="alert">{actionError}</p>}
+            {reactionControls}
           </section>
         </div>
         {children}

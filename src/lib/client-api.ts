@@ -3,6 +3,7 @@ import type { MinMax } from "./game-helper";
 import type { ControlPrecondition } from "./room-recovery";
 import type { ReactionKind } from "./reactions";
 import type { ApiErrorCode } from "./server/errors";
+import { recordResponseTiming } from "./client-server-clock";
 
 export class GameApiError extends Error {
   constructor(
@@ -16,7 +17,7 @@ export class GameApiError extends Error {
   }
 }
 
-async function parseResponse(response: Response): Promise<PublicGameState> {
+async function parseResponse(response: Response, startedAt: number): Promise<PublicGameState> {
   let body: unknown;
   try {
     body = await response.json();
@@ -40,16 +41,19 @@ async function parseResponse(response: Response): Promise<PublicGameState> {
       ? "ROOM_SEAT_UNAVAILABLE" : undefined;
     throw new GameApiError(safeMessage, response.status, retryAfterSeconds, code);
   }
-  return body as PublicGameState;
+  const state = body as PublicGameState;
+  if (state && typeof state === "object") recordResponseTiming(state, startedAt, performance.now());
+  return state;
 }
 
 async function action(payload: object): Promise<PublicGameState> {
+  const startedAt = performance.now();
   return parseResponse(await fetch("/api/action", {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-  }));
+  }), startedAt);
 }
 
 export const gameApi = {
@@ -70,11 +74,13 @@ export const gameApi = {
     action({ action: "remove-seat", roomId, targetPlayerId, targetControlRevision, ...control(expected) }),
   requestControl: (roomId: string, expected: ControlPrecondition) => action({ action: "request-control", roomId, ...control(expected) }),
   chat: (roomId: string, message: string) => action({ action: "chat", roomId, message }),
-  poll: async (roomId: string) =>
-    parseResponse(await fetch(`/api/game-state?id=${encodeURIComponent(roomId)}`, {
+  poll: async (roomId: string) => {
+    const startedAt = performance.now();
+    return parseResponse(await fetch(`/api/game-state?id=${encodeURIComponent(roomId)}`, {
       credentials: "same-origin",
       cache: "no-store",
-    })),
+    }), startedAt);
+  },
 };
 
 // Explicit fields prevent caller objects from smuggling authority into JSON.

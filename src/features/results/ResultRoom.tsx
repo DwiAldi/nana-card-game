@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import Image from "next/image";
 import type { MultiplayerAction, PublicGameState } from "@/types";
 import { winningReasonText } from "@/lib/round-result";
@@ -9,6 +9,7 @@ import styles from "./results.module.css";
 import { RecoveryBadge } from "@/features/room-recovery/RecoveryBadge";
 import { humanControls } from "@/features/room-recovery/recovery-view";
 import { recoveryOf } from "@/lib/room-recovery";
+import { ReactionBubble } from "@/features/reactions/ReactionBubble";
 
 interface ResultRoomProps {
   state: PublicGameState;
@@ -16,9 +17,10 @@ interface ResultRoomProps {
   onAction: (action: MultiplayerAction, data?: unknown) => void;
   connectionError?: string;
   actionError?: string;
+  reactionControls?: ReactNode;
 }
 
-export function ResultRoom({ state, actionPending, onAction, connectionError, actionError }: ResultRoomProps) {
+export function ResultRoom({ state, actionPending, onAction, connectionError, actionError, reactionControls }: ResultRoomProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<HTMLButtonElement | null>(null);
   const { winner, reason, groups, players, viewer, readyCount, blocker, participants } = resultView(state);
@@ -64,6 +66,7 @@ export function ResultRoom({ state, actionPending, onAction, connectionError, ac
                   <strong>{player.name}</strong>{player.id === state.viewerId && <span className={styles.you}> (You)</span>}
                   {player.isHost && <span className={styles.you}> · Host</span>}
                   {" "}<RecoveryBadge player={player} />
+                  <ReactionBubble player={player} />
                   <small>{player.id === winner?.id && state.roundResult ? "+1 win this round" : `${Math.floor(player.collection.length / 3)} ${player.collection.length === 3 ? "set" : "sets"} collected`}</small>
                 </div>
                 <span className={styles.wins} aria-label={`${player.wins ?? 0} wins`}>{player.wins ?? 0}</span>
@@ -80,6 +83,7 @@ export function ResultRoom({ state, actionPending, onAction, connectionError, ac
             </div>
             <p className={styles.hint} role={connectionError ? undefined : "status"}>{connectionError || blocker || (viewer?.isHost ? "Everyone’s ready. Start when you’re ready to deal." : "Everyone’s ready. Waiting for the host to start.")}</p>
             {actionError && <p className={styles.error} role="alert">{actionError}</p>}
+            {reactionControls}
           </div>
         </section>
         <footer className={styles.bottom}><span>One win per round · totals kept for rematches</span><span>Hidden hands stay private</span></footer>

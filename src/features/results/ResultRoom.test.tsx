@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { ChakraProvider, defaultSystem } from "@chakra-ui/react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { PublicGameState } from "@/types";
 import { ResultRoom } from "./ResultRoom";
+import { RecoveryClock } from "@/features/room-recovery/RoomRecovery";
 
 const state = (): PublicGameState => ({
   gameId: "room1234", gameStage: "stage:game-over", gameSubStage: null, timestamp: 1,
@@ -14,6 +15,27 @@ const state = (): PublicGameState => ({
   ], publicCards: [], messages: [],
 });
 const renderResult = (game = state(), extras = {}) => render(<ChakraProvider value={defaultSystem}><ResultRoom state={game} actionPending={false} onAction={() => undefined} {...extras} /></ChakraProvider>);
+
+test("reaction confirmation and local expiry keep all nine winner art nodes and focus; excluded winner has no bubble", () => {
+  vi.useFakeTimers();
+  try {
+    const game = state(); game.serverNow = 1000;
+    const tree = (s: PublicGameState) => <ChakraProvider value={defaultSystem}><RecoveryClock state={s}><ResultRoom state={s} actionPending={false} onAction={vi.fn()} reactionControls={<button>React</button>} /></RecoveryClock></ChakraProvider>;
+    const view = render(tree(game)); const images = [...view.container.querySelectorAll("img")];
+    const expectSameImages = () => { expect(view.container.querySelectorAll("img")).toHaveLength(9); view.container.querySelectorAll("img").forEach((image, index) => expect(image).toBe(images[index])); };
+    const trigger = screen.getByRole("button", { name: "React" }); trigger.focus();
+    const next = structuredClone(game); next.players[1].reaction = { id: "new", kind: "love", expiresAt: 2250 };
+    view.rerender(tree(next)); expect(screen.getByText("Love it")).toBeDefined();
+    expect(document.activeElement).toBe(trigger); expectSameImages();
+    act(() => vi.advanceTimersByTime(1250)); expect(screen.queryByText("Love it")).toBeNull();
+    expectSameImages();
+    const excluded = structuredClone(next); excluded.players[1].reaction!.expiresAt = 5000;
+    excluded.players[1].recovery = { controller: "human", excluded: true, controlRevision: 1, returnRequested: false };
+    view.rerender(tree(excluded)); expect(screen.queryByText("Love it")).toBeNull();
+    expectSameImages();
+    view.unmount();
+  } finally { vi.useRealTimers(); }
+});
 
 test("outgoing winner artwork stays mounted while rematch counts omit that seat", () => {
   const game = state(); const view = renderResult(game);

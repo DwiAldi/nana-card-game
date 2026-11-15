@@ -1,9 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { gameApi, GameApiError } from "../client-api";
+import { estimateServerNow } from "../client-server-clock";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("client game API", () => {
+  it.each(["host", "join", "action", "poll"])("records full fetch and JSON parse time for %s", async lane => {
+    let time = 100;
+    vi.spyOn(performance, "now").mockImplementation(() => time);
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      time = 1100;
+      return { ok: true, json: async () => { time = 4100; return { serverNow: 1000 }; } };
+    }));
+    const expected = { roundNumber: 1, controlRevision: 0 };
+    const state = await (lane === "host" ? gameApi.host("Host") : lane === "join" ? gameApi.join("r", "Guest") : lane === "poll" ? gameApi.poll("r") : gameApi.react("r", "nice", expected));
+    expect(estimateServerNow(state)).toBe(5000);
+    time = 4200; expect(estimateServerNow(state)).toBe(5100);
+  });
   it("serializes reactions with only explicit displayed control tokens", async () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ gameId: "room1234" }));
     vi.stubGlobal("fetch", fetchMock);

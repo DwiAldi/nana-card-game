@@ -1,31 +1,43 @@
 "use client";
 
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { MultiplayerAction, PublicGameState } from "@/types";
 import { recoveryOf } from "@/lib/room-recovery";
 import { RecoveryTime } from "./RecoveryBadge";
 import { recoveryView } from "./recovery-view";
 import styles from "./recovery.module.css";
+import { estimateServerNow } from "@/lib/client-server-clock";
 
 /** One route-level clock; only consumers update, not the table/card tree. */
-export function RecoveryClock({ state, children }: { state: PublicGameState; children: ReactNode }) {
-  const [clock, setClock] = useState<{ state: PublicGameState; now: number | undefined }>(() => ({ state, now: state.serverNow }));
-  useEffect(() => {
-    if (state.serverNow === undefined) return;
+export const RoomMonotonicTime = createContext(0);
+
+export function RecoveryClock({ state, children, cooldownUntil }: { state: PublicGameState; children: ReactNode; cooldownUntil?: number }) {
+  const [clock, setClock] = useState(() => ({ now: estimateServerNow(state) ?? 0, origin: performance.now() }));
+  const anchor = useRef(clock);
+  useLayoutEffect(() => {
     const origin = performance.now();
-    const serverNow = state.serverNow;
-    const deadlines = state.players.filter(player => !player.isConnected).map(player => player.graceEndsAt ?? 0);
-    const finalDeadline = Math.max(0, ...deadlines);
-    if (finalDeadline <= serverNow) return;
+    const serverNow = Math.max(anchor.current.now + Math.max(0, origin - anchor.current.origin), estimateServerNow(state) ?? 0);
+    anchor.current = { now: serverNow, origin };
+    // Synchronize the external transport clock before painting a new snapshot.
+    setClock(anchor.current);
+    // Retry-After is a local monotonic deadline, independent of server clock estimates.
+    const deadlines = state.players.flatMap(player => [!player.isConnected ? player.graceEndsAt ?? 0 : 0, player.reaction?.expiresAt ?? 0])
+      .concat(cooldownUntil ? serverNow + Math.max(0, cooldownUntil - origin) : 0);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (now: number) => {
+      const next = Math.min(...deadlines.filter(deadline => Number.isFinite(deadline) && deadline > now));
+      if (Number.isFinite(next)) timer = setTimeout(tick, Math.min(1000, next - now));
+    };
     const tick = () => {
       const now = serverNow + Math.max(0, performance.now() - origin);
-      setClock({ state, now });
-      if (now >= finalDeadline) clearInterval(timer);
+      anchor.current = { now, origin: performance.now() };
+      setClock(anchor.current);
+      schedule(now);
     };
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, [state]);
-  return <RecoveryTime value={clock.state === state ? clock.now : state.serverNow}>{children}</RecoveryTime>;
+    schedule(serverNow);
+    return () => clearTimeout(timer);
+  }, [state, cooldownUntil]);
+  return <RecoveryTime value={clock.now}><RoomMonotonicTime value={clock.origin}>{children}</RoomMonotonicTime></RecoveryTime>;
 }
 
 interface RoomRecoveryProps {
