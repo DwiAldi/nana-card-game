@@ -44,17 +44,51 @@ async function seed(stage: ServerState["gameStage"] = "stage:in-game", bot = fal
 // Pause after the first watched read/transition, never by guessing scheduler timing.
 function paused(id: string, transition: GameTransition) {
   let release!: () => void, reached!: () => void, attempts = 0;
+  let firstRead: ServerState | undefined;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const ready = new Promise<void>(resolve => { reached = resolve; });
   const result = repo.updateGame(id, async s => {
     attempts++;
+    if (attempts === 1) firstRead = structuredClone(s);
     const next = await transition(s);
     if (attempts === 1) { reached(); await gate; }
     return next;
   });
   // Attach immediately so deliberately rejected requests cannot go unhandled.
   const outcome = result.then(value => ({ value, error: undefined }), (error: unknown) => ({ value: undefined, error }));
-  return { ready: Promise.race([ready, outcome.then(result => { if (result.error) throw result.error; })]), release, outcome, attempts: () => attempts };
+  return { ready: Promise.race([ready, outcome.then(result => { if (result.error) throw result.error; })]), release, outcome, attempts: () => attempts, firstRead: () => firstRead };
+}
+
+/** All requests must WATCH/read/prepare the identical old state before any EXEC.
+ * Releasing in order then forces every loser to encounter a real WATCH conflict,
+ * with exactly one retry against the committed state. Factories are supplied once
+ * per request, not reconstructed by this helper or the repository retry callback.
+ */
+async function contend(baseline: ServerState, transitions: GameTransition[]) {
+  const requests = transitions.map(transition => paused(baseline.gameId, transition));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      Promise.all(requests.map(request => request.ready)),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Concurrent watched reads did not reach the barrier")), 2000); }),
+    ]);
+    for (const request of requests) {
+      expect(request.firstRead()).toEqual(baseline);
+      expect(request.attempts()).toBe(1);
+    }
+    const outcomes = [];
+    for (const request of requests) {
+      request.release();
+      outcomes.push(await request.outcome);
+    }
+    expect(requests.map(request => request.attempts())).toEqual(transitions.map((_, index) => index === 0 ? 1 : 2));
+    return outcomes;
+  } finally {
+    clearTimeout(timer);
+    // Also drain the clients on assertion failure or barrier timeout.
+    requests.forEach(request => request.release());
+    await Promise.all(requests.map(request => request.outcome));
+  }
 }
 
 beforeAll(async () => {
@@ -93,17 +127,20 @@ if (!URL) it.skip("recovery integration requires explicit disposable TEST_REDIS_
     s.players.forEach(p => { p.lastSeenAt = T0; delete p.recovery; });
     await admin.set(key(s.gameId), JSON.stringify(s), { expiration: { type: "PX", value: 20_000 } });
     const ttl = await admin.pTTL(key(s.gameId));
-    await Promise.all([G, C, G].map(owner => poll(s.gameId, owner)));
+    const observations = await contend(s, [G, C, G].map(owner => createRoomReconciler(owner, NOW, { kind: "poll" })));
+    expect(observations.every(result => result.error === undefined)).toBe(true);
     const observed = await read(s.gameId);
     expect(observed.recoveryInitializedAt).toBe(NOW); expect(observed.players[0].isHost).toBe(true);
     expect(observed.revision).toBe(s.revision! + 2); // one marker + two distinct heartbeats
     expect(toPublicState(observed, G, NOW).players.every(p => p.graceEndsAt === NOW + 60_000)).toBe(true);
     expect((await poll(s.gameId, G, NOW + 10_000)).recoveryInitializedAt).toBe(NOW);
-    expect(await admin.pTTL(key(s.gameId))).toBeLessThanOrEqual(ttl);
+    const observedTtl = await admin.pTTL(key(s.gameId));
+    expect(observedTtl).toBeGreaterThan(0); expect(observedTtl).toBeLessThanOrEqual(ttl);
     const bot = await seed("stage:in-game", true), before = await admin.pTTL(key(bot.gameId));
     const scheduled = await poll(bot.gameId);
     expect(scheduled.botDueAt).toBe(NOW + 1000); expect(scheduled.timestamp).toBe(bot.timestamp);
-    expect(await admin.pTTL(key(bot.gameId))).toBeLessThanOrEqual(before);
+    const scheduledTtl = await admin.pTTL(key(bot.gameId));
+    expect(scheduledTtl).toBeGreaterThan(0); expect(scheduledTtl).toBeLessThanOrEqual(before);
   });
 
   it.each(["chat", "reveal"])("real %s activity renews EX", async kind => {
@@ -138,7 +175,9 @@ if (!URL) it.skip("recovery integration requires explicit disposable TEST_REDIS_
       // Both successors already live: election ordering cannot depend on which poll arrives first.
       const fresh = await read(s.gameId); fresh.players[1].lastSeenAt = NOW + 60_000; fresh.players[2].lastSeenAt = NOW + 60_000;
       await admin.set(key(s.gameId), JSON.stringify(fresh), { expiration: "KEEPTTL" });
-      await Promise.all([G, C, G].map(owner => poll(s.gameId, owner, NOW + 60_000)));
+      const elections = await contend(fresh, [G, C, G].map(owner => createRoomReconciler(owner, NOW + 60_000, { kind: "poll" })));
+      expect(elections.every(result => result.error === undefined)).toBe(true);
+      expect((await read(s.gameId)).revision).toBe(fresh.revision! + 1);
     } finally { pending.release(); }
     expect((await pending.outcome).error).toBeInstanceOf(Error);
     const next = await read(s.gameId);
@@ -150,7 +189,8 @@ if (!URL) it.skip("recovery integration requires explicit disposable TEST_REDIS_
   it("many polls of one due bot commit exactly one reveal and one next deadline", async () => {
     const s = await seed("stage:in-game", true); s.botDueAt = NOW;
     await admin.set(key(s.gameId), JSON.stringify(s), { expiration: "KEEPTTL" });
-    await Promise.all(Array.from({ length: 5 }, () => poll(s.gameId)));
+    const duePolls = await contend(s, Array.from({ length: 5 }, () => createRoomReconciler(H, NOW, { kind: "poll", randomIndex: () => 0 })));
+    expect(duePolls.every(result => result.error === undefined)).toBe(true);
     const next = await read(s.gameId);
     expect(reveals(next)).toHaveLength(1); expect(next.botDueAt).toBe(NOW + 1000);
     expect(next.players.map(p => p.wins)).toEqual([0, 0, 0]); expect(next.revision).toBe(s.revision! + 1);
@@ -256,8 +296,10 @@ if (!URL) it.skip("recovery integration requires explicit disposable TEST_REDIS_
     } else expect(outcome.error).toBeUndefined();
     if (kind === "return") {
       const latest = await read(s.gameId);
-      const starts = await Promise.allSettled([1, 2].map(() => repo.updateGame(s.gameId, factory(latest, H, { type: "rematch-start", roundNumber: 1 }))));
-      expect(starts.filter(r => r.status === "fulfilled")).toHaveLength(1);
+      const starts = await contend(latest, [1, 2].map(() => factory(latest, H, { type: "rematch-start", roundNumber: 1 })));
+      expect(starts.filter(result => result.error === undefined)).toHaveLength(1);
+      expect(starts[1].error).toBeInstanceOf(Error);
+      expect((await read(s.gameId)).revision).toBe(latest.revision! + 1);
     }
     const next = await read(s.gameId);
     expect(next.roundNumber).toBe(2); expect(next.roundResult).toBeUndefined();
