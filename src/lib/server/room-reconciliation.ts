@@ -17,6 +17,8 @@ interface ReconciliationDeps {
 
 export type RoomReconciliationOptions = ReconciliationDeps & (
   | { kind: "poll" }
+  /** Trusted chat-only context derivation, pinned under WATCH on the first attempt. */
+  | { kind: "chat"; action: Extract<GameAction, { type: "chat" }> }
   | { kind: "action"; action: GameAction; context: GameExecutionContext }
 );
 
@@ -60,7 +62,12 @@ export function reconcileRoom(state: ServerState, ownerId: string, now: number, 
  * survives the request. Structural transition signature avoids a repository cycle.
  */
 export function createRoomReconciler(ownerId: string, now: number, options: RoomReconciliationOptions): (state: ServerState) => ServerState {
+  if ((options.kind === "chat" && options.action.type !== "chat") ||
+      (options.kind === "action" && !options.context)) {
+    throw new ConflictError("Displayed game context is required. Refresh the room.");
+  }
   let firstAttempt = true;
+  let chatContext: GameExecutionContext | undefined;
   let botGuard: BotGuard | undefined;
   let humanGuard: { activeKey: string; selectedCardId?: string } | undefined;
   return state => {
@@ -68,6 +75,9 @@ export function createRoomReconciler(ownerId: string, now: number, options: Room
     firstAttempt = false;
     const owner = state.players.find(player => player.id === ownerId);
     if (!owner || recoveryOf(owner).excluded) throw new RoomSeatUnavailableError();
+    if (options.kind === "chat") {
+      chatContext ??= { kind: "human", roundNumber: state.roundNumber ?? 1, controlRevision: recoveryOf(owner).controlRevision };
+    }
     const previousActive = activeKey(state);
     let next = recordOwnerHeartbeat(state, ownerId, now);
     next = reconcileRecovery(settleIfOverdue(next, ownerId, now), now);
@@ -75,7 +85,7 @@ export function createRoomReconciler(ownerId: string, now: number, options: Room
       next = withoutDeadline(next);
     }
 
-    if (options.kind === "action") {
+    if (options.kind !== "poll") {
       let action = options.action;
       if (action.type === "reveal-public" || action.type === "reveal-player") {
         humanGuard ??= {
@@ -87,7 +97,8 @@ export function createRoomReconciler(ownerId: string, now: number, options: Room
         if (action.type === "reveal-player") action = { ...action, selectedCardId: humanGuard.selectedCardId };
       }
       const beforeAction = activeKey(next);
-      next = reconcileRecovery(applyGameAction(next, action, ownerId, now, options.engineDeps, options.context), now);
+      const context = options.kind === "chat" ? chatContext! : options.context;
+      next = reconcileRecovery(applyGameAction(next, action, ownerId, now, options.engineDeps, context), now);
       return activeKey(next) !== beforeAction || next.gameStage !== "stage:in-game" || next.gameSubStage !== "sub:playing"
         ? withoutDeadline(next) : next;
     }

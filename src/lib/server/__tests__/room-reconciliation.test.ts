@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { ServerState } from "@/types";
 import { applyGameAction, createGameState } from "../game-engine";
-import { createRoomReconciler, reconcileRoom } from "../room-reconciliation";
+import { createRoomReconciler, reconcileRoom, type RoomReconciliationOptions } from "../room-reconciliation";
 
 const NOW = 70_000;
 function room(): ServerState {
@@ -18,6 +18,30 @@ function room(): ServerState {
 }
 const poll = (state: ServerState, now = NOW, owner = "host") => reconcileRoom(state, owner, now, { kind: "poll", randomIndex: () => 0 });
 const revealed = (state: ServerState) => [...state.publicCards!, ...state.players.flatMap(p => p.hand)].filter(c => c.isRevealed).length;
+
+test("a chat-only factory derives context once and rejects changed control or round on retry", () => {
+  const state = room();
+  const chat = createRoomReconciler("bot", NOW, { kind: "chat", action: { type: "chat", message: "hello" } });
+  expect(chat(state).messages[0].content).toBe("hello");
+  const heartbeat = structuredClone(state); heartbeat.players[1].lastSeenAt = NOW;
+  expect(chat(heartbeat).messages[0].content).toBe("hello");
+  const control = structuredClone(state); control.players[1].recovery!.controlRevision++;
+  expect(() => chat(control)).toThrow(/control changed/i);
+  const round = structuredClone(state); round.roundNumber = 2;
+  expect(() => chat(round)).toThrow(/control changed/i);
+  expect(state.messages).toEqual([]);
+});
+
+test("chat-only authority cannot supply fallback context to game controls", () => {
+  const state = room();
+  // Type and runtime boundaries both forbid a context-free control action.
+  // @ts-expect-error chat factories accept only chat actions
+  const disguised: RoomReconciliationOptions = { kind: "chat", action: { type: "start" } };
+  // @ts-expect-error control factories require explicit displayed context
+  const missing: RoomReconciliationOptions = { kind: "action", action: { type: "start" } };
+  expect(() => createRoomReconciler("host", NOW, disguised)(state)).toThrow(/context/i);
+  expect(() => createRoomReconciler("host", NOW, missing)(state)).toThrow(/context/i);
+});
 
 test("schedules once, waits one second, reveals at most one per poll and preserves input", () => {
   const state = room(), before = structuredClone(state);

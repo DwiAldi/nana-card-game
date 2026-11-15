@@ -1,4 +1,4 @@
-import type { GameAction, GameExecutionContext } from "./game-engine";
+import type { GameAction } from "./game-engine";
 import { applyGameAction } from "./game-engine";
 import { ApiError, NotFoundError, UnauthorizedError, jsonNoStore, toErrorResponse } from "./errors";
 import type { GameRepository } from "./game-repository";
@@ -16,7 +16,6 @@ import {
 } from "./session";
 import { parseActionInput, validateRoomId, type ActionRequest } from "./validation";
 import { toPublicState } from "./public-state";
-import { recoveryOf } from "../room-recovery";
 import { createRoomReconciler } from "./room-reconciliation";
 
 export interface GameApiDependencies {
@@ -135,22 +134,16 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
       const actionLimit = await checkLimit("action", session.playerId);
       if (actionLimit) return actionLimit;
       const roomId = input.roomId;
-      const engineAction = toEngineAction(input);
-      // Only chat may derive its tokens from storage: it cannot control play.
-      // Pin even these tokens (and the coordinator) on the first WATCH attempt.
+      // Construct once before WATCH. Only the chat-specific factory may derive
+      // its context under the transaction; every game control supplies tokens.
       const requestNow = now();
-      let reconcile = input.action === "chat" ? undefined : createRoomReconciler(session.playerId, requestNow, {
-        kind: "action", action: engineAction,
-        context: { kind: "human", roundNumber: input.roundNumber, controlRevision: input.controlRevision },
-      });
-      const state = await deps.repository.updateGame(roomId, current => {
-        if (!reconcile) {
-          const owner = current.players.find(player => player.id === session.playerId);
-          const context: GameExecutionContext = { kind: "human", roundNumber: current.roundNumber ?? 1, controlRevision: owner ? recoveryOf(owner).controlRevision : 0 };
-          reconcile = createRoomReconciler(session.playerId, requestNow, { kind: "action", action: engineAction, context });
-        }
-        return reconcile(current);
-      });
+      const reconcile = input.action === "chat"
+        ? createRoomReconciler(session.playerId, requestNow, { kind: "chat", action: { type: "chat", message: input.message } })
+        : createRoomReconciler(session.playerId, requestNow, {
+          kind: "action", action: toEngineAction(input),
+          context: { kind: "human", roundNumber: input.roundNumber, controlRevision: input.controlRevision },
+        });
+      const state = await deps.repository.updateGame(roomId, reconcile);
       return jsonNoStore(toPublicState(state, session.playerId, now()));
     } catch (error: unknown) {
       return toErrorResponse(error);

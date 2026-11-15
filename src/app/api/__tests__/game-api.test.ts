@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ServerState } from "@/types";
 import { createGameState } from "@/lib/server/game-engine";
 import type { GameRepository, GameTransition } from "@/lib/server/game-repository";
@@ -13,6 +13,7 @@ import {
 import { createGameApi } from "@/lib/server/game-api";
 import { reconcileRoom } from "@/lib/server/room-reconciliation";
 import { recoveryOf } from "@/lib/room-recovery";
+import * as roomReconciliation from "@/lib/server/room-reconciliation";
 
 const ORIGIN = "https://cards.example.com";
 const ROOM = "roomabc123";
@@ -120,6 +121,36 @@ async function authenticated(store: SessionStore, playerId: string) {
 }
 
 describe("secure game API", () => {
+  it("constructs the chat factory before WATCH and pins its first-attempt context across retries", async () => {
+    const factory = vi.spyOn(roomReconciliation, "createRoomReconciler");
+    class RetryingChatRepository extends MemoryRepository {
+      override async readGame(): Promise<ServerState | null> {
+        throw new Error("Chat context must not use a pre-transaction read");
+      }
+      override async updateGame(_roomId: string, transition: GameTransition) {
+        expect(factory).toHaveBeenCalledTimes(1);
+        const current = structuredClone(this.state!);
+        const candidate = await transition(current);
+        expect(candidate.messages[0].content).toBe("hello");
+        const fresh = structuredClone(this.state!);
+        fresh.players[0].recovery = { ...recoveryOf(fresh.players[0]), controlRevision: 4 };
+        this.state = await transition(fresh);
+        return structuredClone(this.state);
+      }
+    }
+    try {
+      const repository = new RetryingChatRepository();
+      const { api, sessions } = await fixture({ repository });
+      repository.state = createGameState(ROOM, P1, "Host", 1000);
+      const headers = { cookie: await authenticated(sessions, P1) };
+      const response = await api.action(post({ action: "chat", roomId: ROOM, message: "hello" }, headers));
+      expect(response.status).toBe(409);
+      expect(factory).toHaveBeenCalledTimes(1);
+      expect(repository.state.messages).toEqual([]);
+    } finally {
+      factory.mockRestore();
+    }
+  });
   it("does not report terminal owner seat loss when a recovery target has already gone", async () => {
     const { api, repository, sessions } = await fixture();
     repository.state = createGameState(ROOM, P1, "Host", 1000);
