@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyGameAction, createGameState } from "../game-engine";
 import { normalizeGameState } from "../game-repository";
 import { toPublicState } from "../public-state";
+import { storageFailureMessage, toErrorResponse } from "../errors";
 
 const HOST = "a1".repeat(16);
 const GUEST = "b2".repeat(16);
@@ -122,9 +123,27 @@ describe("recovery public projection", () => {
     expect(state.players[0]).not.toHaveProperty("recovery");
   });
 
-  it("saturates grace deadlines rather than overflowing safe integer time", () => {
+  it.each([Number.MAX_SAFE_INTEGER - 59_999, Number.MAX_SAFE_INTEGER - 1, Number.MAX_SAFE_INTEGER])("rejects overflowing grace deadlines for heartbeat %s", lastSeenAt => {
     const state = explicit();
-    state.players[1].lastSeenAt = Number.MAX_SAFE_INTEGER;
-    expect(toPublicState(state, HOST, T0).players[1]).toMatchObject({ graceEndsAt: Number.MAX_SAFE_INTEGER, isConnected: false });
+    state.players[1].lastSeenAt = lastSeenAt;
+    expect(normalizeGameState(state)).not.toBeNull();
+    expect(() => toPublicState(state, HOST, T0)).toThrow(RangeError);
+  });
+
+  it("preserves the complete grace window at the safe integer boundary", () => {
+    const state = explicit();
+    state.players[1].lastSeenAt = Number.MAX_SAFE_INTEGER - 60_000;
+    expect(toPublicState(state, HOST, T0).players[1].graceEndsAt).toBe(Number.MAX_SAFE_INTEGER);
+  });
+
+  it("maps an overflowing observation baseline to a generic 503", async () => {
+    const state = explicit();
+    Object.assign(state, { recoveryInitializedAt: Number.MAX_SAFE_INTEGER - 1 });
+    let error: unknown;
+    try { toPublicState(state, HOST, T0); } catch (caught) { error = caught; }
+    expect(error).toBeInstanceOf(RangeError);
+    const response = toErrorResponse(error);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: storageFailureMessage });
   });
 });

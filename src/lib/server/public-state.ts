@@ -6,7 +6,7 @@ import type {
   ServerState,
 } from "@/types";
 import { isConnected, presenceBaseline } from "./lobby-state";
-import { RECONNECT_GRACE_MS, recoveryOf } from "@/lib/room-recovery";
+import { reconnectGraceEndsAt, recoveryOf } from "@/lib/room-recovery";
 
 /**
  * Public-state serialization.
@@ -70,8 +70,7 @@ function toPublicPlayer(
     name: player.name,
     seat: player.seat,
     recovery: recoveryOf(player),
-    graceEndsAt: Math.min(Number.MAX_SAFE_INTEGER - RECONNECT_GRACE_MS,
-      presenceBaseline(player, initializedAt)) + RECONNECT_GRACE_MS,
+    graceEndsAt: reconnectGraceEndsAt(presenceBaseline(player, initializedAt)),
     isReady: player.isReady === true,
     isConnected: isConnected(player, now, initializedAt),
     isHost: player.isHost === true,

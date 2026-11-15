@@ -2,6 +2,15 @@
 export const RECONNECT_GRACE_MS = 60_000;
 export const BOT_REVEAL_DELAY_MS = 1000;
 
+/** Never shorten the grace window when its exact deadline cannot be represented. */
+export function reconnectGraceEndsAt(baseline: number): number {
+  if (!Number.isSafeInteger(baseline) || baseline < 0 ||
+      baseline > Number.MAX_SAFE_INTEGER - RECONNECT_GRACE_MS) {
+    throw new RangeError("Reconnect grace deadline exceeds safe timestamp range");
+  }
+  return baseline + RECONNECT_GRACE_MS;
+}
+
 export type SeatController = "human" | "bot";
 
 export interface SeatRecovery {
