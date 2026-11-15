@@ -592,10 +592,9 @@ export class RedisGameRepository implements GameRepository {
     playerId: string,
     now: number = this.now(),
   ): Promise<ServerState | null> {
-    const state = await this.readGame(roomId);
-    if (!state) return null;
     // No stage-specific fast path: even a fresh heartbeat may coincide with
     // another seat's election/handback deadline. Reuse this closure on retry.
+    // Authorization runs under WATCH before any write, including legacy cleanup.
     const reconcile = createRoomReconciler(playerId, now, { kind: "poll" });
     try {
       return await this.updateGame(roomId, reconcile);

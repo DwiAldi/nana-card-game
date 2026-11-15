@@ -9,12 +9,20 @@ function fixture(): ServerState {
   state = applyGameAction(state, { type: "join", name: "Bot" }, "bot", 1000);
   state.gameStage = "stage:in-game"; state.gameSubStage = "sub:playing";
   state.players[1].isPlaying = true;
+  state.players[1].recovery = { controller: "bot", controlRevision: 1, returnRequested: false, excluded: false };
   state.players[0].hand = [1, 4, 9].map((number, i) => ({ id: `foreign${i}`, number, isRevealed: false }));
   state.players[1].hand = [2, 5, 8].map((number, i) => ({ id: `own${i}`, number, isRevealed: false }));
   state.publicCards = [{ id: "public", number: 5, isRevealed: false }, { id: "", number: 1, isRevealed: false }];
   return state;
 }
 const project = (state = fixture()) => toPublicState(state, "bot", 1000);
+
+test.each(["human", "missing-recovery"])("no intent for a %s viewer even on their active turn", controller => {
+  const view = project();
+  if (controller === "human") view.players[1].recovery!.controller = "human";
+  else delete view.players[1].recovery;
+  expect(chooseBotReveal(view, () => 0)).toBeNull();
+});
 
 test.each(["lobby", "results", "settling", "out-of-turn"])("no intent while %s", kind => {
   const view = project();

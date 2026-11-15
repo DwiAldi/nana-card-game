@@ -1,6 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { RedisGameRepository } from "../game-repository";
 import { createGameState } from "../game-engine";
+import { ForbiddenError } from "../errors";
 
 const io = vi.hoisted(() => {
   const exec = vi.fn();
@@ -135,10 +136,42 @@ test("poll shares its bot guard across WATCH retries instead of revealing the ne
   state.publicCards = [{ id: "ab".repeat(12), number: 5, isRevealed: false }];
   const fresh = structuredClone(state); fresh.revision = 1; fresh.publicCards![0].isRevealed = true;
   fresh.publicCards!.push({ id: "ac".repeat(12), number: 9, isRevealed: false });
-  io.client.get.mockResolvedValueOnce(JSON.stringify(state)).mockResolvedValueOnce(JSON.stringify(state)).mockResolvedValueOnce(JSON.stringify(fresh));
+  io.client.get.mockResolvedValueOnce(JSON.stringify(state)).mockResolvedValueOnce(JSON.stringify(fresh));
   io.exec.mockRejectedValueOnce(new (class WatchError extends Error {})()).mockResolvedValueOnce([]);
   const next = await new RedisGameRepository().pollGame("room1234", host, 7000);
   expect(next!.publicCards![1].isRevealed).toBe(false);
   expect(next!.players[0].lastSeenAt).toBe(7000);
   expect(next!.revision).toBe(2);
+});
+
+test.each(["foreign", "excluded"])("%s poll cannot clean up legacy history or bump revision before authorization", async membership => {
+  const host = "aa".repeat(16);
+  const legacy = createGameState("room1234", host, "Host", 1000);
+  delete legacy.recoveryInitializedAt;
+  legacy.revision = 7;
+  if (membership === "excluded") legacy.players[0].recovery!.excluded = true;
+  else delete legacy.players[0].recovery;
+  let stored = JSON.stringify({ ...legacy, history: ["deprecated history"] });
+  const before = stored;
+  io.client.get.mockImplementation(async () => stored);
+  io.exec.mockImplementation(async () => {
+    stored = io.transaction.set.mock.calls.at(-1)![1];
+    return [];
+  });
+  const repository = new RedisGameRepository();
+  await expect(repository.pollGame("room1234", membership === "excluded" ? host : "bb".repeat(16), 70_000)).rejects.toBeInstanceOf(ForbiddenError);
+  expect(io.exec).not.toHaveBeenCalled();
+  expect(io.transaction.set).not.toHaveBeenCalled();
+  expect(stored).toBe(before);
+  expect(JSON.parse(stored).revision).toBe(7);
+  expect(io.client.watch).toHaveBeenCalledTimes(1);
+});
+
+test("missing-room poll returns null without writing; other storage errors propagate", async () => {
+  const repository = new RedisGameRepository();
+  io.client.get.mockResolvedValueOnce(null);
+  expect(await repository.pollGame("room1234", "aa".repeat(16), 7000)).toBeNull();
+  io.client.get.mockRejectedValueOnce(new Error("Connection unavailable"));
+  await expect(repository.pollGame("room1234", "aa".repeat(16), 7000)).rejects.toThrow("Connection unavailable");
+  expect(io.exec).not.toHaveBeenCalled();
 });

@@ -8,7 +8,7 @@ export type BotRevealIntent =
 export function chooseBotReveal(view: PublicGameState, randomIndex: (exclusiveMaximum: number) => number): BotRevealIntent | null {
   const viewer = view.players.find(player => player.id === view.viewerId);
   if (view.gameStage !== "stage:in-game" || view.gameSubStage !== "sub:playing" ||
-      !viewer?.isPlaying || viewer.recovery?.excluded) return null;
+      !viewer?.isPlaying || viewer.recovery?.controller !== "bot" || viewer.recovery.excluded) return null;
 
   const legal: BotRevealIntent[] = view.publicCards
     .filter(card => card.id !== "" && !card.isRevealed)

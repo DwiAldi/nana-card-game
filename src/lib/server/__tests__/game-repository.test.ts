@@ -19,7 +19,7 @@ describe("authenticated lobby poll", () => {
   it("keeps fresh reads pure and heartbeats once every five seconds", async () => {
     const repository = new RedisGameRepository();
     let state = createGameState("room1234", "a".repeat(32), "Host", 1000);
-    vi.spyOn(repository, "readGame").mockImplementation(async () => state);
+    const reads = vi.spyOn(repository, "readGame");
     const transactions = vi.spyOn(repository, "updateGame").mockImplementation(async (_id, transition) => {
       state = await transition(structuredClone(state));
       return state;
@@ -36,6 +36,7 @@ describe("authenticated lobby poll", () => {
     await repository.pollGame("room1234", state.players[0].id, 6001);
     expect(transactions).toHaveBeenCalledTimes(3);
     expect(state.players[0].lastSeenAt).toBe(6000);
+    expect(reads).not.toHaveBeenCalled();
   });
 });
 
