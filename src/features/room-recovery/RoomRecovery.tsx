@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { MultiplayerAction, PublicGameState } from "@/types";
 import { recoveryOf } from "@/lib/room-recovery";
 import { RecoveryTime } from "./RecoveryBadge";
@@ -36,6 +36,18 @@ interface RoomRecoveryProps {
   actionError?: string;
 }
 
+function RemovalConfirmation({ children, restoreFocus }: { children: ReactNode; restoreFocus: RefObject<boolean> }) {
+  const container = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = container.current;
+    return () => {
+      // Capture before React detaches the focused control and focus falls to body.
+      if (element?.contains(document.activeElement)) restoreFocus.current = true;
+    };
+  }, [restoreFocus]);
+  return <div ref={container} className={styles.confirmation}>{children}</div>;
+}
+
 export function RoomRecovery({ state, actionPending, onAction, connectionError, actionError }: RoomRecoveryProps) {
   const now = useContext(RecoveryTime);
   const { viewer, canManage, canReturn, seats } = recoveryView(state, now ?? state.serverNow);
@@ -44,11 +56,20 @@ export function RoomRecovery({ state, actionPending, onAction, connectionError, 
   const summary = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const requestButton = useRef<HTMLButtonElement | null>(null);
+  const restoreConfirmationFocus = useRef(false);
   const disabled = actionPending || Boolean(connectionError);
   const confirmationKey = (id: string, revision: number) => `${id}:${state.roundNumber ?? 1}:${state.gameStage}:${revision}`;
   const confirmed = confirm && seats.find(seat => confirmationKey(seat.player.id, recoveryOf(seat.player).controlRevision) === confirm && seat.canRemove);
   // Never let a confirmed roster/controller/round change retain an old consent.
   if (confirm && !confirmed) setConfirm(undefined);
+  useLayoutEffect(() => {
+    if (!restoreConfirmationFocus.current) return;
+    restoreConfirmationFocus.current = false;
+    if (!disclosure.current?.open) return;
+    const button = trigger.current;
+    if (button?.isConnected && !button.disabled) button.focus();
+    else summary.current?.focus();
+  });
   useEffect(() => {
     if (actionPending) return;
     const button = requestButton.current;
@@ -82,13 +103,13 @@ export function RoomRecovery({ state, actionPending, onAction, connectionError, 
                 <button type="button" disabled={disabled || !seat.canRemove} aria-label={`Remove ${seat.player.name}`}
                   onClick={event => { trigger.current = event.currentTarget; setConfirm(confirmationKey(seat.player.id, recoveryOf(seat.player).controlRevision)); }}>Remove</button>}
             </div>
-            {confirmed && confirmed.player.id === seat.player.id && <div className={styles.confirmation}>
+            {confirmed && confirmed.player.id === seat.player.id && <RemovalConfirmation restoreFocus={restoreConfirmationFocus}>
               <p>Remove {seat.player.name}{state.gameStage === "stage:game-over" ? " from the next round" : " from this room"}? This cannot be undone.</p>
               <div className={styles.actions}>
                 <button type="button" disabled={disabled} onClick={event => { requestButton.current = event.currentTarget; onAction("remove-seat", { targetPlayerId: seat.player.id }); }}>Confirm removal</button>
                 <button type="button" disabled={actionPending} onClick={cancel}>Cancel</button>
               </div>
-            </div>}
+            </RemovalConfirmation>}
           </>}
         </section>)}
         {canReturn && <button type="button" disabled={disabled} onClick={event => { requestButton.current = event.currentTarget; onAction("request-control"); }}>Return to my seat</button>}

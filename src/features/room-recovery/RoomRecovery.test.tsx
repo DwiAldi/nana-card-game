@@ -11,6 +11,34 @@ const room = (): PublicGameState => ({ gameId: "r", gameStage: "stage:game-over"
   { id: "guest", name: "Guest", seat: 2, isHost: false, isReady: false, isConnected: false, graceEndsAt: 1000, isWinner: false, isPlaying: false, hand: [], collection: [] },
 ], publicCards: [], messages: [] });
 afterEach(() => vi.useRealTimers());
+test.each(["reconnect", "host transfer", "controller token"])("poll %s restores focus when it removes a focused confirmation", change => {
+  const state = room();
+  const tree = () => <RoomRecovery state={{ ...state }} actionPending={false} onAction={vi.fn()} />;
+  const view = render(tree());
+  fireEvent.click(screen.getByText("Room recovery"));
+  const remove = screen.getByRole("button", { name: "Remove Guest" });
+  fireEvent.click(remove);
+  screen.getByRole("button", { name: change === "host transfer" ? "Cancel" : "Confirm removal" }).focus();
+  if (change === "reconnect") state.players[1].isConnected = true;
+  else if (change === "host transfer") { state.players[0].isHost = false; state.players[1].isHost = true; }
+  else state.players[1].recovery = { controller: "human", controlRevision: 3, returnRequested: false, excluded: false };
+  view.rerender(tree());
+  expect(screen.queryByRole("button", { name: "Confirm removal" })).toBeNull();
+  expect(document.activeElement).toBe(change === "controller token" ? remove : screen.getByText("Room recovery"));
+});
+test.each(["reconnect", "host transfer"])("poll %s never steals focus outside the invalidated confirmation", change => {
+  const state = room();
+  const tree = () => <><button>Elsewhere</button><RoomRecovery state={{ ...state }} actionPending={false} onAction={vi.fn()} /></>;
+  const view = render(tree()); fireEvent.click(screen.getByText("Room recovery"));
+  fireEvent.click(screen.getByRole("button", { name: "Remove Guest" }));
+  screen.getByRole("button", { name: "Confirm removal" }).focus();
+  const elsewhere = screen.getByText("Elsewhere"); elsewhere.focus();
+  if (change === "reconnect") state.players[1].isConnected = true;
+  else { state.players[0].isHost = false; state.players[1].isHost = true; }
+  view.rerender(tree());
+  expect(screen.queryByRole("button", { name: "Confirm removal" })).toBeNull();
+  expect(document.activeElement).toBe(elsewhere);
+});
 test("confirmed exclusion clears removal confirmation and restores focus without stealing later focus", () => {
   const state = room(); const onAction = vi.fn();
   const tree = () => <><button>Elsewhere</button><RoomRecovery state={{ ...state }} actionPending={false} onAction={onAction} /></>;
