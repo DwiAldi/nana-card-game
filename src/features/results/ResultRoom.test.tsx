@@ -15,6 +15,28 @@ const state = (): PublicGameState => ({
 });
 const renderResult = (game = state(), extras = {}) => render(<ChakraProvider value={defaultSystem}><ResultRoom state={game} actionPending={false} onAction={() => undefined} {...extras} /></ChakraProvider>);
 
+test("outgoing winner artwork stays mounted while rematch counts omit that seat", () => {
+  const game = state(); const view = renderResult(game);
+  const image = view.container.querySelector("img");
+  game.players[1].recovery = { controller: "human", controlRevision: 2, excluded: true, returnRequested: false };
+  view.rerender(<ChakraProvider value={defaultSystem}><ResultRoom state={{ ...game }} actionPending={false} onAction={() => undefined} /></ChakraProvider>);
+  expect(view.container.querySelector("img")).toBe(image);
+  expect(view.container.querySelectorAll("img")).toHaveLength(9);
+  expect(screen.getByText("Leaving next round")).toBeDefined();
+  expect(screen.getByText("0 of 1 ready for rematch")).toBeDefined();
+});
+test("bots are automatically ready despite owner presence; confirmed handback resets Start gate", () => {
+  const game = state(); game.players[0].rematchReady = true;
+  game.players[1].isConnected = false;
+  game.players[1].recovery = { controller: "bot", controlRevision: 2, excluded: false, returnRequested: false };
+  const view = renderResult(game);
+  expect((screen.getByRole("button", { name: "Start rematch" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.getByText("2 of 2 ready for rematch")).toBeDefined();
+  game.players[1].recovery.returnRequested = true;
+  view.rerender(<ChakraProvider value={defaultSystem}><ResultRoom state={{ ...game }} actionPending={false} onAction={() => undefined} /></ChakraProvider>);
+  expect((screen.getByRole("button", { name: "Start rematch" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
 test("shows the three-set winner with all nine public faces, no hidden hands, and one roster", () => {
   const { container } = renderResult();
   const heading = screen.getByRole("heading", { name: "Maya wins!" });
@@ -59,7 +81,7 @@ test("host Start requires every vote and connected seat; guests cannot start", (
 test("pending and lost connection disable votes and surface adjacent errors", () => {
   renderResult(state(), { actionPending: true, connectionError: "Reconnecting…", actionError: "The room changed." });
   expect((screen.getByRole("button", { name: "Ready for rematch" }) as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByRole("status").textContent).toContain("Reconnecting…");
+  expect(screen.getByText("Reconnecting…")).toBeDefined();
   expect(screen.getByRole("alert").textContent).toBe("The room changed.");
 });
 

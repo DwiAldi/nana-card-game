@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Image from "next/image";
 import type { PublicGameState } from "@/types";
 import { getLobbySeats, initials, lobbyDeal, publicStartBlocker } from "./lobby-view";
 import styles from "./lobby.module.css";
+import { RecoveryBadge } from "@/features/room-recovery/RecoveryBadge";
+import { humanControls } from "@/features/room-recovery/recovery-view";
 
 interface RoomLobbyProps {
   state: PublicGameState;
@@ -13,16 +15,17 @@ interface RoomLobbyProps {
   actionPending: boolean;
   connectionError?: string;
   actionError?: string;
+  children?: ReactNode;
 }
 
 export function RoomLobby({
-  state, onReady, onStart, actionPending, connectionError, actionError,
+  state, onReady, onStart, actionPending, connectionError, actionError, children,
 }: RoomLobbyProps) {
   const [copyMessage, setCopyMessage] = useState("");
   const viewer = state.players.find((player) => player.id === state.viewerId);
   const deal = lobbyDeal(state.players.length);
   const blocker = publicStartBlocker(state);
-  const disabled = actionPending || Boolean(connectionError);
+  const disabled = actionPending || Boolean(connectionError) || !humanControls(viewer) || !viewer?.isConnected;
 
   async function copyInvite() {
     try {
@@ -48,7 +51,7 @@ export function RoomLobby({
         <p className={styles.feedback} role="status">{copyMessage}</p>
         <div className={styles.intro}>
           <h1>Waiting to start</h1>
-          <p>Guests select Ready. The host starts when everyone is ready and connected.</p>
+          <p>Guests select Ready. The current host starts when guests are ready and connected. Host authority can transfer after reconnect grace.</p>
         </div>
         <div className={styles.table} aria-label="Seats at the table">
           {getLobbySeats(state.players).map((player, index) => (
@@ -62,7 +65,7 @@ export function RoomLobby({
                   <strong title={player.name}>{player.name}{player.id === state.viewerId ? " (you)" : ""}</strong>
                   <small className={styles.seatStatus}>
                     {player.isHost ? "Host · " : player.isReady ? "Ready · " : "Not ready · "}
-                    {player.isConnected ? "Connected" : "Disconnected"}
+                    <RecoveryBadge player={player} />
                   </small>
                 </> : <><strong>Open seat</strong><small>Waiting for player</small></>}
               </span>
@@ -86,7 +89,7 @@ export function RoomLobby({
               : "Invite a guest to see the deal."}</p>
           </section>
           <section className={styles.actions} aria-label="Lobby actions">
-            <p className={styles.reason} role="status">
+            <p className={styles.reason} role={connectionError ? undefined : "status"}>
               {connectionError || blocker || "Everyone is ready. The host can start."}
             </p>
             {viewer?.isHost ? (
@@ -99,6 +102,7 @@ export function RoomLobby({
             {actionError && <p className={styles.error} role="alert">{actionError}</p>}
           </section>
         </div>
+        {children}
       </div>
     </main>
   );

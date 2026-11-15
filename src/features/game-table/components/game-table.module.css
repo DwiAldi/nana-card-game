@@ -78,6 +78,11 @@
   margin-bottom: 0.5rem;
 }
 
+.board [data-player-seat] header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .board [data-player-seat] h2,
 .board [data-player-seat] p {
   margin: 0;

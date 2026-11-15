@@ -1,5 +1,7 @@
 import type { PublicGameState, PublicCard } from "@/types";
 import { winningReason } from "@/lib/round-result";
+import { participatingPlayers } from "@/features/room-recovery/recovery-view";
+import { recoveryOf } from "@/lib/room-recovery";
 
 export function resultView(state: PublicGameState) {
   const winner = state.players.find(player => state.roundResult ? player.id === state.roundResult.winnerId : player.isWinner && winningReason(player.collection));
@@ -12,10 +14,15 @@ export function resultView(state: PublicGameState) {
     group.cards.push(card);
   }
   let blocker: string | null = null;
+  const participants = participatingPlayers(state);
+  const ready = (player: typeof state.players[number]) => !recoveryOf(player).returnRequested &&
+    (recoveryOf(player).controller === "bot" || (player.isConnected && player.rematchReady));
   if (!state.roundResult || !winner || !reason) blocker = "The result is being confirmed. Please wait.";
-  else if (state.players.length < 2 || state.players.length > 6) blocker = "A rematch requires two to six players.";
+  else if (participants.length < 2 || participants.length > 6) blocker = "A rematch requires two to six players.";
   else {
-    for (const player of state.players) {
+    for (const player of participants) {
+      if (recoveryOf(player).returnRequested) { blocker = `Waiting for ${player.name} to return to their seat.`; break; }
+      if (recoveryOf(player).controller === "bot") continue;
       if (!player.isConnected) { blocker = `${player.name} is disconnected.`; break; }
       if (!player.rematchReady) { blocker = `Waiting for ${player.name} to ready for rematch.`; break; }
     }
@@ -24,6 +31,7 @@ export function resultView(state: PublicGameState) {
     winner, reason, groups: groups.sort((a, b) => a.number - b.number), blocker,
     players: [...state.players].sort((a, b) => (b.wins ?? 0) - (a.wins ?? 0) || a.seat - b.seat),
     viewer: state.players.find(player => player.id === state.viewerId),
-    readyCount: state.players.filter(player => player.rematchReady).length,
+    participants,
+    readyCount: participants.filter(ready).length,
   };
 }

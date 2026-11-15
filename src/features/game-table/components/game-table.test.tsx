@@ -417,6 +417,25 @@ describe("GameTable", () => {
     });
   });
 
+  test("recovery polls preserve compact hands and private faces while only confirmed handback unlocks reveals", () => {
+    const state = gameState();
+    const view = renderGame(state);
+    const hand = screen.getByLabelText("Aldi's hand");
+    const images = [...hand.querySelectorAll("img")];
+    const rerender = () => view.rerender(<ChakraProvider value={defaultSystem}><GameTable state={{ ...state }} actionPending={false} onAction={() => undefined} /></ChakraProvider>);
+    state.players[0].recovery = { controller: "bot", controlRevision: 3, returnRequested: false, excluded: false };
+    rerender();
+    expect(screen.getAllByRole("button", { name: /Reveal/ }).every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+    expect(screen.getByRole("img", { name: "Your card 4" })).toBeDefined();
+    expect(screen.getByLabelText("Aldi's hand")).toBe(hand);
+    expect([...hand.querySelectorAll("img")]).toEqual(images);
+    state.players[0].recovery.returnRequested = true; rerender();
+    expect(screen.getAllByRole("button", { name: /Reveal/ }).every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+    state.players[0].recovery = { controller: "human", controlRevision: 5, returnRequested: false, excluded: false }; rerender();
+    expect(screen.getByRole("button", { name: "Reveal Aldi's last hidden card" })).toBeDefined();
+    expect([...hand.querySelectorAll("img")]).toEqual(images);
+  });
+
   test("does not leave a selected target after the server timestamp advances", () => {
     const { rerender } = renderGame(gameState());
     expect(

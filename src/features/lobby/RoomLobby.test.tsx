@@ -27,7 +27,7 @@ describe("RoomLobby", () => {
   it("renders six seats and a host-only disabled Start with a persistent reason", () => {
     render(<RoomLobby state={state} onReady={vi.fn()} onStart={vi.fn()} actionPending={false} />);
     expect(screen.getByRole("heading", { level: 1, name: "Waiting to start" })).toBeDefined();
-    expect(screen.getByText("Guests select Ready. The host starts when everyone is ready and connected.")).toBeDefined();
+    expect(screen.getByText(/Host authority can transfer after reconnect grace/)).toBeDefined();
     expect(screen.queryByText("TONIGHT'S TABLE")).toBeNull();
     expect(screen.getByText("Waiting for Maya to ready up.")).toBeDefined();
     expect((screen.getByRole("button", { name: "Start game" }) as HTMLButtonElement).disabled).toBe(true);
@@ -42,7 +42,7 @@ describe("RoomLobby", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ready" }));
     expect(onReady).toHaveBeenCalledWith(true);
     expect(screen.queryByRole("button", { name: "Start game" })).toBeNull();
-    expect(screen.getByText("Not ready · Connected")).toBeDefined();
+    expect(screen.getByText((_, element) => element?.tagName === "SMALL" && element.textContent === "Not ready · Connected")).toBeDefined();
   });
 
   it("unlocks Start only when confirmed guest state is ready and connected", () => {

@@ -16,7 +16,7 @@ vi.mock("@/lib/client-api", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/client-api")>(),
   gameApi: { poll: vi.fn(), ready: vi.fn(), start: vi.fn(), rematchReady: vi.fn(), startRematch: vi.fn(), revealPublic: vi.fn(), revealPlayer: vi.fn(), substituteBot: vi.fn(), removeSeat: vi.fn(), requestControl: vi.fn(), chat: vi.fn() },
 }));
-vi.mock("@/components/GameMain", () => ({ default: ({ serverState, act, actionError, actionPending }: { serverState: PublicGameState; act: (action: MultiplayerAction, data?: unknown) => void; actionError?: string; actionPending: boolean }) => <div>Game table rendered<button disabled={actionPending} onClick={() => act("rematch-ready", { roundNumber: 999, controlRevision: 999, isReady: true })}>Test rematch vote</button><button disabled={actionPending} onClick={() => act("rematch-start", { roundNumber: serverState.roundNumber })}>Test rematch start</button>{(["start", "ready", "reveal-public", "reveal-player", "substitute-bot", "remove-seat", "request-control", "chat"] as MultiplayerAction[]).map(action => <button key={action} disabled={actionPending} onClick={() => act(action, { cardId: "card", targetPlayerId: "target", targetControlRevision: 999, roundNumber: 999, controlRevision: 999, isReady: true, message: "hello", minMax: "min" })}>{action}</button>)}{actionError && <p role="alert">{actionError}</p>}</div> }));
+vi.mock("@/components/GameMain", () => ({ default: ({ serverState, act, actionError, actionPending, children }: { serverState: PublicGameState; act: (action: MultiplayerAction, data?: unknown) => void; actionError?: string; actionPending: boolean; children?: React.ReactNode }) => <div>Game table rendered<button disabled={actionPending} onClick={() => act("rematch-ready", { roundNumber: 999, controlRevision: 999, isReady: true })}>Test rematch vote</button><button disabled={actionPending} onClick={() => act("rematch-start", { roundNumber: serverState.roundNumber })}>Test rematch start</button>{(["start", "ready", "reveal-public", "reveal-player", "substitute-bot", "remove-seat", "request-control", "chat"] as MultiplayerAction[]).map(action => <button key={action} disabled={actionPending} onClick={() => act(action, { cardId: "card", targetPlayerId: "target", targetControlRevision: 999, roundNumber: 999, controlRevision: 999, isReady: true, message: "hello", minMax: "min" })}>{action}</button>)}{actionError && <p role="alert">{actionError}</p>}{children}</div> }));
 vi.mock("@/components/GameRuleButton", () => ({ default: () => null }));
 vi.mock("@/components/FullScreenButton", () => ({ default: () => null }));
 vi.mock("@/components/VolumeButton", () => ({ default: () => null }));
@@ -31,6 +31,36 @@ const lobby: PublicGameState = {
 
 describe("room stage presentation", () => {
   beforeEach(() => { vi.resetAllMocks(); vi.mocked(gameApi.poll).mockResolvedValue(lobby); });
+
+  it("mounts recovery once in active play and keeps takeover errors adjacent to that disclosure", async () => {
+    const state: PublicGameState = { ...lobby, gameStage: "stage:in-game", serverNow: 1000, players: [...lobby.players,
+      { ...lobby.players[0], id: "target", name: "Maya", seat: 2, isHost: false, isConnected: false, graceEndsAt: 999 },
+    ] };
+    vi.mocked(gameApi.poll).mockResolvedValue(state);
+    vi.mocked(gameApi.substituteBot).mockRejectedValueOnce(new Error("Maya reconnected."));
+    const { container } = render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    fireEvent.click(await screen.findByText("Room recovery"));
+    fireEvent.click(screen.getByRole("button", { name: "Substitute bot for Maya" }));
+    const error = await screen.findByText("Maya reconnected.");
+    expect(error.closest("details")).not.toBeNull();
+    expect(container.querySelectorAll("details")).toHaveLength(1);
+    expect(container.querySelectorAll('[aria-live="polite"]')).toHaveLength(1);
+    expect(screen.getByText("Game table rendered")).toBeDefined();
+  });
+
+  it("retains the last confirmed board during failed polling and disables recovery intents", async () => {
+    const state: PublicGameState = { ...lobby, gameStage: "stage:in-game", serverNow: 1000, players: [...lobby.players,
+      { ...lobby.players[0], id: "target", name: "Maya", seat: 2, isHost: false, isConnected: false, graceEndsAt: 999 },
+    ] };
+    vi.mocked(gameApi.poll).mockResolvedValueOnce(state).mockRejectedValue(new Error("Network"));
+    render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    fireEvent.click(await screen.findByText("Room recovery"));
+    await screen.findByText("Connection interrupted. Retrying room updates…", {}, { timeout: 2500 });
+    expect(screen.getByText("Game table rendered")).toBeDefined();
+    const button = screen.getByRole("button", { name: "Substitute bot for Maya" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(button); expect(gameApi.substituteBot).not.toHaveBeenCalled();
+  });
 
   it("shows the waiting room, not the game table, while server stage is lobby", async () => {
     render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
@@ -57,7 +87,7 @@ describe("room stage presentation", () => {
     render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Ready" }));
     await waitFor(() => expect(gameApi.ready).toHaveBeenCalledWith("room1234", true, { roundNumber: 1, controlRevision: 0 }));
-    expect(await screen.findByText("Ready · Connected")).toBeDefined();
+    expect(await screen.findByText((_, element) => element?.tagName === "SMALL" && element.textContent === "Ready · Connected")).toBeDefined();
   });
 
   it("dispatches rematch intents with the displayed round, then renders the new game", async () => {

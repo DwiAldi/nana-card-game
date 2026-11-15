@@ -15,12 +15,14 @@ export default function GameMain({
   actionPending,
   connectionError,
   actionError,
+  children,
 }: {
   serverState: PublicGameState;
   act: (action: MultiplayerAction, data?: unknown) => void;
   actionPending: boolean;
   connectionError?: string;
   actionError?: string;
+  children?: React.ReactNode;
 }) {
   const playerId = serverState.viewerId;
   const { toastInfo } = useGameToast();
@@ -103,6 +105,7 @@ export default function GameMain({
         onAction={act}
       />}
 
+      {children}
       <Box
         position="static"
         w="100%"

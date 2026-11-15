@@ -1,4 +1,5 @@
 import NanaCard from "@/components/NanaCard";
+import { RecoveryBadge } from "@/features/room-recovery/RecoveryBadge";
 import type { PublicCard, PublicPlayer } from "@/types";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { layoutHand } from "../model/hand-layout";
@@ -97,7 +98,9 @@ export function PlayerSeat({
           <h2 id={`player-${player.id}`}>
             {player.name}
             {isViewer ? " (You)" : ""}
+            {player.isHost ? " · Host" : ""}
           </h2>
+          <RecoveryBadge player={player} />
           {player.isPlaying && <p>Active turn</p>}
         </div>
         <p className="nana-numeric">

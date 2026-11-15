@@ -43,6 +43,14 @@ const createState = (
 });
 
 describe("createMultiplayerTableView", () => {
+  it("only re-enables reveals after confirmed human handback; excluded seats never act", () => {
+    const state = createState({ players: [{ ...viewer, recovery: { controller: "bot", controlRevision: 2, returnRequested: true, excluded: false } }, opponent] });
+    expect(createMultiplayerTableView(state).canReveal).toBe(false);
+    state.players[0].recovery!.controller = "human";
+    expect(createMultiplayerTableView(state).canReveal).toBe(true);
+    state.players[0].recovery!.excluded = true;
+    expect(createMultiplayerTableView(state).canReveal).toBe(false);
+  });
   it("derives the viewer's first reveal state", () => {
     const view = createMultiplayerTableView(createState());
 

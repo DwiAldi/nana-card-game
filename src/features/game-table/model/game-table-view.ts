@@ -1,4 +1,5 @@
 import type { PublicCard, PublicGameState, PublicPlayer } from "@/types";
+import { humanControls } from "@/features/room-recovery/recovery-view";
 
 export type TableStatus = "lobby" | "playing" | "settling" | "game-over";
 
@@ -51,6 +52,7 @@ export const createMultiplayerTableView = (
     canReveal:
       state.gameStage === "stage:in-game" &&
       state.gameSubStage === "sub:playing" &&
+      humanControls(viewer) &&
       isViewerTurn,
     revealStep,
     revealedCards,
