@@ -4,6 +4,14 @@ import { gameApi, GameApiError } from "../client-api";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("client game API", () => {
+  it("serializes reactions with only explicit displayed control tokens", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ gameId: "room1234" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await gameApi.react("room1234", "love", { roundNumber: 2, controlRevision: 4, playerId: "forged", kind: "wow", caption: "injected", expiresAt: 99 } as Parameters<typeof gameApi.start>[1]);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ action: "react", roomId: "room1234", kind: "love", roundNumber: 2, controlRevision: 4 });
+    fetchMock.mockResolvedValue(Response.json({ error: "Wait", retryAfterSeconds: 2 }, { status: 429, headers: { "retry-after": "2" } }));
+    await expect(gameApi.react("room1234", "nice", { roundNumber: 2, controlRevision: 4 })).rejects.toMatchObject({ status: 429, retryAfterSeconds: 2 });
+  });
   it("sends displayed control and recovery target tokens and parses terminal codes", async () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ gameId: "room1234" }));
     vi.stubGlobal("fetch", fetchMock);

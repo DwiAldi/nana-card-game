@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { GameAction } from "./game-engine";
 import { applyGameAction } from "./game-engine";
 import { ApiError, NotFoundError, UnauthorizedError, jsonNoStore, toErrorResponse } from "./errors";
@@ -17,6 +18,7 @@ import {
 import { parseActionInput, validateRoomId, type ActionRequest } from "./validation";
 import { toPublicState } from "./public-state";
 import { createRoomReconciler } from "./room-reconciliation";
+import { applyReaction, ReactionCooldownError } from "./reactions";
 
 export interface GameApiDependencies {
   readonly config: ServerConfig;
@@ -137,6 +139,15 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
       // Construct once before WATCH. Only the chat-specific factory may derive
       // its context under the transaction; every game control supplies tokens.
       const requestNow = now();
+      if (input.action === "react") {
+        // Pin request identity/time outside WATCH. Every retry still checks the
+        // latest membership, displayed control tokens and seat cooldown.
+        const id = randomBytes(12).toString("hex");
+        const expected = { roundNumber: input.roundNumber, controlRevision: input.controlRevision };
+        const state = await deps.repository.updateGame(roomId, current =>
+          applyReaction(current, input.kind, session.playerId, expected, requestNow, () => id));
+        return jsonNoStore(toPublicState(state, session.playerId, now()));
+      }
       const reconcile = input.action === "chat"
         ? createRoomReconciler(session.playerId, requestNow, { kind: "chat", action: { type: "chat", message: input.message } })
         : createRoomReconciler(session.playerId, requestNow, {
@@ -146,6 +157,10 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
       const state = await deps.repository.updateGame(roomId, reconcile);
       return jsonNoStore(toPublicState(state, session.playerId, now()));
     } catch (error: unknown) {
+      if (error instanceof ReactionCooldownError) {
+        return jsonWithHeaders({ error: error.message, retryAfterSeconds: error.retryAfterSeconds }, 429,
+          { "retry-after": String(error.retryAfterSeconds) });
+      }
       return toErrorResponse(error);
     }
   }
@@ -171,7 +186,7 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
   return { action, gameState };
 }
 
-function toEngineAction(input: Exclude<ActionRequest, { action: "host" | "join" }>): GameAction {
+function toEngineAction(input: Exclude<ActionRequest, { action: "host" | "join" | "react" }>): GameAction {
   switch (input.action) {
     case "substitute-bot":
     case "remove-seat":

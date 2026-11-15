@@ -14,6 +14,7 @@ import { createGameApi } from "@/lib/server/game-api";
 import { reconcileRoom } from "@/lib/server/room-reconciliation";
 import { recoveryOf } from "@/lib/room-recovery";
 import * as roomReconciliation from "@/lib/server/room-reconciliation";
+import * as engine from "@/lib/server/game-engine";
 
 const ORIGIN = "https://cards.example.com";
 const ROOM = "roomabc123";
@@ -121,6 +122,126 @@ async function authenticated(store: SessionStore, playerId: string) {
 }
 
 describe("secure game API", () => {
+  describe("dedicated reaction transport", () => {
+    const payload = { action: "react", roomId: ROOM, kind: "nice", ...CONTROL };
+    it("requires the usual origin, session and rate gates before storage", async () => {
+      const { api, repository, sessions, limiter } = await fixture();
+      const update = vi.spyOn(repository, "updateGame");
+      expect((await api.action(post(payload, { origin: "https://attacker.example" }))).status).toBe(403);
+      expect((await api.action(post(payload))).status).toBe(401);
+      limiter.result = { ...limiter.result, allowed: false, retryAfterSeconds: 6 };
+      const response = await api.action(post(payload, { cookie: await authenticated(sessions, P1) }));
+      expect(response.status).toBe(429); expect(response.headers.get("retry-after")).toBe("6");
+      expect(limiter.requests).toEqual([{ kind: "action", subject: P1, clientIp: undefined }]);
+      expect(update).not.toHaveBeenCalled();
+    });
+    it.each(["nice", "laugh", "wow", "think", "oops", "love"])("accepts fixed palette kind %s and only initializes legacy presence", async kind => {
+      const { api, repository, sessions } = await fixture();
+      repository.state = createGameState(ROOM, P1, "Host", 1000);
+      delete repository.state.recoveryInitializedAt; delete repository.state.players[0].recovery;
+      const before = structuredClone(repository.state);
+      const response = await api.action(post({ ...payload, kind }, { cookie: await authenticated(sessions, P1) }));
+      expect(response.status).toBe(200);
+      expect(repository.state).toEqual({ ...before, recoveryInitializedAt: 2000, players: [{ ...before.players[0], lastSeenAt: before.players[0].lastSeenAt, recovery: recoveryOf(before.players[0]), reaction: expect.objectContaining({ kind, expiresAt: 5000 }) }] });
+    });
+    it.each(["stage:lobby", "stage:in-game", "stage:game-over"] as const)("never constructs reconciliation or invokes gameplay in %s", async stage => {
+      const { api, repository, sessions } = await fixture({ now: () => 100_000 });
+      repository.state = createGameState(ROOM, P1, "Host", 1000);
+      repository.state = engine.applyGameAction(repository.state, { type: "join", name: "Guest" }, P2, 1000);
+      repository.state.gameStage = stage;
+      repository.state.gameSubStage = "sub:settling";
+      repository.state.botDueAt = 1;
+      repository.state.players[0].lastSeenAt = 0;
+      repository.state.players[0].wins = 4;
+      repository.state.players[0].rematchReady = true;
+      repository.state.players[0].isPlaying = true;
+      const before = structuredClone(repository.state);
+      const factory = vi.spyOn(roomReconciliation, "createRoomReconciler");
+      const apply = vi.spyOn(engine, "applyGameAction");
+      try {
+        const response = await api.action(post({ ...payload, controlRevision: recoveryOf(repository.state.players[1]).controlRevision }, { cookie: await authenticated(sessions, P2) }));
+        expect(response.status).toBe(200);
+        expect(factory).not.toHaveBeenCalled(); expect(apply).not.toHaveBeenCalled();
+        const next = repository.state!;
+        expect(next.players[1].reaction).toMatchObject({ kind: "nice", expiresAt: 103_000 });
+        expect(next.players[1].reaction!.id).toMatch(/^[a-f0-9]{24}$/);
+        const stripped = structuredClone(next); delete stripped.players[1].reaction;
+        stripped.players[1].lastSeenAt = before.players[1].lastSeenAt;
+        expect(stripped).toEqual(before);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+      } finally { factory.mockRestore(); apply.mockRestore(); }
+    });
+    it.each(["playerId", "actorId", "bot", "caption", "expiresAt", "eventId", "emoji", "targetPlayerId", "unknown"])("rejects extra %s", async field => {
+      const { api, repository } = await fixture();
+      expect((await api.action(post({ ...payload, [field]: "forged" }))).status).toBe(400);
+      expect(repository.state).toBeNull();
+    });
+    it.each(["constructor", "__proto__", "toString", "🤔", "bot", null, {}, []])("rejects invalid kind %#", async kind => {
+      const { api } = await fixture(); expect((await api.action(post({ ...payload, kind }))).status).toBe(400);
+    });
+    it.each([{ roundNumber: undefined }, { controlRevision: undefined }, { roundNumber: 0 }, { roundNumber: 1.5 }, { controlRevision: -1 }, { controlRevision: Number.MAX_SAFE_INTEGER + 1 }])("rejects missing/unsafe context %#", async context => {
+      const { api } = await fixture(); expect((await api.action(post({ ...payload, ...context }))).status).toBe(400);
+    });
+    it.each(["foreign", "excluded", "bot", "round", "control"])("rechecks %s authority", async failure => {
+      const { api, repository, sessions } = await fixture();
+      repository.state = createGameState(ROOM, P1, "Host", 1000);
+      if (failure === "excluded") repository.state.players[0].recovery!.excluded = true;
+      if (failure === "bot") { repository.state.players[0].recovery!.controller = "bot"; delete repository.state.players[0].isHost; }
+      const before = structuredClone(repository.state);
+      const body = { ...payload, ...(failure === "round" ? { roundNumber: 2 } : {}), ...(failure === "control" ? { controlRevision: 1 } : {}) };
+      const response = await api.action(post(body, { cookie: await authenticated(sessions, failure === "foreign" ? P2 : P1) }));
+      expect(response.status).toBe(failure === "round" || failure === "control" ? 409 : 403);
+      if (["foreign", "excluded"].includes(failure)) expect(await response.json()).toHaveProperty("code", "ROOM_SEAT_UNAVAILABLE");
+      expect(repository.state).toEqual(before);
+    });
+    it("returns safe cooldown headers and generic unknown failures", async () => {
+      const { api, repository, sessions } = await fixture();
+      repository.state = createGameState(ROOM, P1, "Host", 1000);
+      const headers = { cookie: await authenticated(sessions, P1) };
+      expect((await api.action(post(payload, headers))).status).toBe(200);
+      const response = await api.action(post(payload, headers));
+      expect(response.status).toBe(429); expect(await response.json()).toMatchObject({ retryAfterSeconds: 3 });
+      expect(response.headers.get("retry-after")).toBe("3"); expect(response.headers.get("cache-control")).toBe("no-store");
+      repository.failure = new Error("secret redis://credential");
+      const failed = await api.action(post(payload, headers));
+      expect(failed.status).toBe(503); expect(JSON.stringify(await failed.json())).not.toMatch(/secret|credential|redis:/);
+    });
+    it("pins request clock and event identity once outside retry while rechecking latest tokens/cooldown", async () => {
+      const clock = vi.fn(() => 2000);
+      class RetryingRepository extends MemoryRepository {
+        override async updateGame(_id: string, transition: GameTransition) {
+          const a = await transition(structuredClone(this.state!));
+          const b = await transition(structuredClone(this.state!));
+          expect(a.players[0].reaction).toEqual(b.players[0].reaction);
+          expect(clock).toHaveBeenCalledTimes(1);
+          const latest = structuredClone(a);
+          this.state = await transition(latest);
+          return this.state;
+        }
+      }
+      const repository = new RetryingRepository();
+      const { api, sessions } = await fixture({ repository, now: clock });
+      repository.state = createGameState(ROOM, P1, "Host", 1000);
+      expect((await api.action(post(payload, { cookie: await authenticated(sessions, P1) }))).status).toBe(429);
+    });
+    it.each(["round", "control"])("rejects changed %s on a later WATCH attempt", async change => {
+      class RetryingRepository extends MemoryRepository {
+        override async updateGame(_id: string, transition: GameTransition) {
+          await transition(structuredClone(this.state!));
+          const latest = structuredClone(this.state!);
+          if (change === "round") latest.roundNumber = 2;
+          else latest.players[0].recovery!.controlRevision++;
+          return transition(latest);
+        }
+      }
+      const repository = new RetryingRepository();
+      const { api, sessions } = await fixture({ repository });
+      repository.state = createGameState(ROOM, P1, "Host", 1000);
+      const before = structuredClone(repository.state);
+      expect((await api.action(post(payload, { cookie: await authenticated(sessions, P1) }))).status).toBe(409);
+      expect(repository.state).toEqual(before);
+    });
+  });
   it("constructs the chat factory before WATCH and pins its first-attempt context across retries", async () => {
     const factory = vi.spyOn(roomReconciliation, "createRoomReconciler");
     class RetryingChatRepository extends MemoryRepository {

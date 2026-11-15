@@ -1,6 +1,7 @@
 import type { PublicGameState } from "@/types";
 import type { MinMax } from "./game-helper";
 import type { ControlPrecondition } from "./room-recovery";
+import type { ReactionKind } from "./reactions";
 import type { ApiErrorCode } from "./server/errors";
 
 export class GameApiError extends Error {
@@ -52,6 +53,7 @@ async function action(payload: object): Promise<PublicGameState> {
 }
 
 export const gameApi = {
+  react: (roomId: string, kind: ReactionKind, expected: ControlPrecondition) => action({ action: "react", roomId, kind, ...control(expected) }),
   rematchReady: (roomId: string, isReady: boolean, expected: ControlPrecondition) => action({ action: "rematch-ready", roomId, isReady, ...control(expected) }),
   startRematch: (roomId: string, expected: ControlPrecondition) => action({ action: "rematch-start", roomId, ...control(expected) }),
   host: (name: string) => action({ action: "host", name }),

@@ -151,7 +151,7 @@ function canonicalJson(value: unknown): string {
     .join(",")}}`;
 }
 
-/** Presence and scheduling are coordination, not activity that renews expiry. */
+/** Presence, scheduling and ephemeral reactions do not renew idle expiry. */
 function activityFingerprint(state: ServerState): string {
   const activity = structuredClone(state);
   delete activity.revision;
@@ -159,6 +159,7 @@ function activityFingerprint(state: ServerState): string {
   delete activity.botDueAt;
   for (const player of activity.players) {
     delete player.lastSeenAt;
+    delete player.reaction;
     // Missing legacy recovery already means this same human/default control.
     // Materializing it on first observation is not new activity. No recovery
     // field is discarded: every actual control/return/exclusion change counts.

@@ -1,5 +1,6 @@
 import type { MinMax } from "@/lib/game-helper";
 import type { ControlPrecondition } from "@/lib/room-recovery";
+import { isReactionKind, type ReactionKind } from "@/lib/reactions";
 import { BadRequestError } from "./errors";
 
 /**
@@ -25,6 +26,7 @@ export type { MinMax };
 export type ActionRequest =
   | { action: "host"; name: string }
   | { action: "join"; roomId: string; name: string }
+  | (ControlPrecondition & { action: "react"; roomId: string; kind: ReactionKind })
   | (ControlPrecondition & ({ action: "start"; roomId: string }
   | { action: "ready"; roomId: string; isReady: boolean }
   | { action: "rematch-ready"; roomId: string; isReady: boolean }
@@ -142,11 +144,18 @@ export function validateMinMax(value: unknown): MinMax {
 export function parseActionInput(body: unknown): ActionRequest {
   const input = requireObject(body);
   const action = requireString(input.action);
-  const controlActions = ["start", "ready", "rematch-ready", "rematch-start", "reveal-public", "reveal-player", "substitute-bot", "request-control", "remove-seat"];
+  const controlActions = ["react", "start", "ready", "rematch-ready", "rematch-start", "reveal-public", "reveal-player", "substitute-bot", "request-control", "remove-seat"];
   const context = controlActions.includes(action) ? validateControl(input) : undefined;
   const fields = (names: string[]) => requireFields(input, context ? [...names, "roundNumber", "controlRevision"] : names);
 
   switch (action) {
+    case "react": {
+      fields(["action", "roomId", "kind"]);
+      if (!Object.prototype.hasOwnProperty.call(input, "kind") || !isReactionKind(input.kind)) {
+        throw new BadRequestError("Unknown reaction");
+      }
+      return { action, roomId: validateRoomId(input.roomId), kind: input.kind, ...context! };
+    }
     case "host": {
       requireFields(input, ["action", "name"]);
       return { action, name: validatePlayerName(input.name) };
