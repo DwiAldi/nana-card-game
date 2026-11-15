@@ -12,6 +12,7 @@ import { ForbiddenError, NotFoundError, storageFailure } from "./errors";
 import { LOBBY_HEARTBEAT_MS } from "./lobby-state";
 import { CARD_ID_PATTERN, PLAYER_ID_PATTERN, ROOM_ID_PATTERN } from "./validation";
 import { winningReason, type RoundResult } from "@/lib/round-result";
+import type { SeatRecovery } from "@/lib/room-recovery";
 
 /**
  * Atomic game store.
@@ -213,6 +214,21 @@ function normalizeCards(value: unknown, allowEmptySlot: boolean): Card[] | null 
   return cards;
 }
 
+function normalizeRecovery(value: unknown): SeatRecovery | null {
+  if (!isPlainRecord(value) ||
+      !hasOnlyKeys(value, ["controller", "controlRevision", "returnRequested", "excluded"]) ||
+      (value.controller !== "human" && value.controller !== "bot") ||
+      !Number.isSafeInteger(value.controlRevision) || Number(value.controlRevision) < 0 ||
+      typeof value.returnRequested !== "boolean" || typeof value.excluded !== "boolean" ||
+      (value.controller === "human" && value.returnRequested)) return null;
+  return {
+    controller: value.controller,
+    controlRevision: Number(value.controlRevision),
+    returnRequested: value.returnRequested,
+    excluded: value.excluded,
+  };
+}
+
 function normalizePlayer(value: unknown): Player | null {
   if (
     !isPlainRecord(value) ||
@@ -229,12 +245,14 @@ function normalizePlayer(value: unknown): Player | null {
       "collection",
       "wins",
       "rematchReady",
+      "recovery",
     ])
   ) {
     return null;
   }
   const hand = normalizeCards(value.hand, false);
   const collection = normalizeCards(value.collection, false);
+  const recovery = value.recovery === undefined ? undefined : normalizeRecovery(value.recovery);
   if (
     typeof value.id === "string" &&
     PLAYER_ID_PATTERN.test(value.id) &&
@@ -251,11 +269,14 @@ function normalizePlayer(value: unknown): Player | null {
     (value.isPlaying === undefined || typeof value.isPlaying === "boolean") &&
     (value.wins === undefined || (Number.isSafeInteger(value.wins) && Number(value.wins) >= 0)) &&
     (value.rematchReady === undefined || typeof value.rematchReady === "boolean") &&
+    recovery !== null &&
+    !(value.isHost === true && recovery?.controller === "bot") &&
     hand &&
     collection
   ) {
     return {
       id: value.id,
+      ...(recovery === undefined ? {} : { recovery }),
       name: value.name,
       seat: Number(value.seat),
       ...(value.isHost === undefined ? {} : { isHost: value.isHost }),
@@ -320,6 +341,9 @@ export function normalizeGameState(value: unknown): ServerState | null {
       "history",
       "roundNumber",
       "roundResult",
+      "recoveryInitializedAt",
+      "revision",
+      "botDueAt",
     ])
   ) {
     return null;
@@ -348,6 +372,10 @@ export function normalizeGameState(value: unknown): ServerState | null {
     Number.isSafeInteger(value.timestamp) &&
     Number(value.timestamp) >= 0 &&
     (value.roundNumber === undefined || (Number.isSafeInteger(value.roundNumber) && Number(value.roundNumber) >= 1)) &&
+    [value.recoveryInitializedAt, value.revision, value.botDueAt].every(
+      item => item === undefined || (Number.isSafeInteger(item) && Number(item) >= 0),
+    ) &&
+    !(value.gameStage === "stage:in-game" && players.some(player => player?.recovery?.excluded)) &&
     players.every((player) => player !== null) &&
     messages.every((message) => message !== null) &&
     cardDeck !== null &&
@@ -358,6 +386,9 @@ export function normalizeGameState(value: unknown): ServerState | null {
       gameStage: value.gameStage,
       ...(value.gameSubStage === undefined ? {} : { gameSubStage: value.gameSubStage }),
       timestamp: Number(value.timestamp),
+      ...(value.recoveryInitializedAt === undefined ? {} : { recoveryInitializedAt: Number(value.recoveryInitializedAt) }),
+      ...(value.revision === undefined ? {} : { revision: Number(value.revision) }),
+      ...(value.botDueAt === undefined ? {} : { botDueAt: Number(value.botDueAt) }),
       ...(value.roundNumber === undefined ? {} : { roundNumber: Number(value.roundNumber) }),
       ...(result === undefined ? {} : { roundResult: result }),
       players: players as Player[],

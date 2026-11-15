@@ -5,7 +5,8 @@ import type {
   PublicPlayer,
   ServerState,
 } from "@/types";
-import { isConnected } from "./lobby-state";
+import { isConnected, presenceBaseline } from "./lobby-state";
+import { RECONNECT_GRACE_MS, recoveryOf } from "@/lib/room-recovery";
 
 /**
  * Public-state serialization.
@@ -58,7 +59,7 @@ function toCollectedCard(card: Card): PublicCard {
 function toPublicPlayer(
   player: ServerState["players"][number],
   viewerId: string,
-  inLobby: boolean,
+  initializedAt: number | undefined,
   now: number,
 ): PublicPlayer {
   const isViewer = player.id === viewerId;
@@ -68,8 +69,11 @@ function toPublicPlayer(
     rematchReady: player.rematchReady === true,
     name: player.name,
     seat: player.seat,
+    recovery: recoveryOf(player),
+    graceEndsAt: Math.min(Number.MAX_SAFE_INTEGER - RECONNECT_GRACE_MS,
+      presenceBaseline(player, initializedAt)) + RECONNECT_GRACE_MS,
     isReady: player.isReady === true,
-    isConnected: inLobby ? isConnected(player, now) : true,
+    isConnected: isConnected(player, now, initializedAt),
     isHost: player.isHost === true,
     isWinner: player.isWinner === true,
     isPlaying: player.isPlaying === true,
@@ -88,6 +92,8 @@ export function toPublicState(
     gameStage: state.gameStage,
     gameSubStage: state.gameSubStage ?? null,
     timestamp: state.timestamp,
+    revision: state.revision ?? 0,
+    serverNow: now,
     roundNumber: state.roundNumber ?? 1,
     ...(state.roundResult ? { roundResult: {
       roundNumber: state.roundResult.roundNumber,
@@ -96,7 +102,7 @@ export function toPublicState(
     } } : {}),
     viewerId,
     players: state.players.map((player) =>
-      toPublicPlayer(player, viewerId, state.gameStage === "stage:lobby" || state.gameStage === "stage:game-over", now)),
+      toPublicPlayer(player, viewerId, state.recoveryInitializedAt, now)),
     publicCards: (state.publicCards ?? []).map((card) => toPublicCard(card)),
     messages: state.messages.map((message) => ({
       playerName: message.playerName,

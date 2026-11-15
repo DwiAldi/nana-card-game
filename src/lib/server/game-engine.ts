@@ -98,6 +98,8 @@ export function createGameState(
 ): ServerState {
   return {
     gameId,
+    recoveryInitializedAt: now,
+    revision: 0,
     roundNumber: 1,
     gameStage: "stage:lobby",
     gameSubStage: null,
@@ -110,6 +112,7 @@ export function createGameState(
         isHost: true,
         isReady: false,
         lastSeenAt: now,
+        recovery: { controller: "human", controlRevision: 0, returnRequested: false, excluded: false },
         isPlaying: false,
         isWinner: false,
         hand: [],
@@ -221,6 +224,7 @@ export function applyGameAction(
       isHost: false,
       isReady: false,
       lastSeenAt: now,
+      recovery: { controller: "human", controlRevision: 0, returnRequested: false, excluded: false },
       isPlaying: false,
       isWinner: false,
       hand: [],

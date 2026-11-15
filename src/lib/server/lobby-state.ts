@@ -3,9 +3,14 @@ import type { Player, ServerState } from "@/types";
 export const LOBBY_HEARTBEAT_MS = 5000;
 export const LOBBY_DISCONNECT_MS = 15000;
 
-export function isConnected(player: Pick<Player, "lastSeenAt">, now: number): boolean {
-  return player.lastSeenAt !== undefined &&
-    now >= player.lastSeenAt && now - player.lastSeenAt < LOBBY_DISCONNECT_MS;
+export function presenceBaseline(player: Pick<Player, "lastSeenAt">, initializedAt?: number): number {
+  return Math.max(player.lastSeenAt ?? 0, initializedAt ?? 0);
+}
+
+export function isConnected(player: Pick<Player, "lastSeenAt">, now: number, initializedAt?: number): boolean {
+  const baseline = presenceBaseline(player, initializedAt);
+  return (player.lastSeenAt !== undefined || initializedAt !== undefined) &&
+    now >= baseline && now - baseline < LOBBY_DISCONNECT_MS;
 }
 
 export function startBlocker(state: ServerState, now: number): string | null {

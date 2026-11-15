@@ -1,9 +1,13 @@
 import type { RoundResult } from "@/lib/round-result";
+import type { SeatRecovery } from "@/lib/room-recovery";
 
 export type GameStagePrefix = `stage:${string}`;
 export type SubStagePrefix = `sub:${string}`;
 
 export interface ServerState {
+  recoveryInitializedAt?: number;
+  revision?: number;
+  botDueAt?: number;
   roundNumber?: number;
   roundResult?: RoundResult;
   gameId: string;
@@ -17,12 +21,13 @@ export interface ServerState {
 }
 
 export interface Player {
+  recovery?: SeatRecovery;
   wins?: number;
   rematchReady?: boolean;
   id: string;
   name: string;
   seat: number;
-  /** Lobby-only server state. Older persisted rooms may omit these fields. */
+  /** Older persisted rooms may omit readiness and authenticated presence. */
   isReady?: boolean;
   lastSeenAt?: number;
   isHost?: boolean;
@@ -63,6 +68,8 @@ export interface DisplayCard {
 }
 
 export interface PublicPlayer {
+  recovery?: SeatRecovery;
+  graceEndsAt?: number;
   wins?: number;
   rematchReady?: boolean;
   id: string;
@@ -84,6 +91,8 @@ export interface PublicPlayer {
  * `viewerId` says whose view this projection belongs to.
  */
 export interface PublicGameState {
+  revision?: number;
+  serverNow?: number;
   roundNumber?: number;
   roundResult?: RoundResult;
   gameId: string;
