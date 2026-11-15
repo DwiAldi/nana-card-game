@@ -12,14 +12,14 @@
 
 ## Steps
 
-- [ ] Add closed recovery contracts, legacy-compatible storage, and private/public projections.
-- [ ] Implement pure presence, grace, deterministic host transfer, and safe handback.
-- [ ] Implement authenticated recovery intents, controller guards, and result-safe roster changes.
-- [ ] Integrate viewer-scoped bot decisions, bounded reconciliation, snapshot revisions, and TTL-safe transactions.
-- [ ] Wire strict API/client preconditions, stale-response rejection, and terminal seat states.
-- [ ] Add restrained recovery UI to the lobby, table, and results without changing compact hands.
-- [ ] Prove races, privacy, exact-once moves/deals, and expiry behavior against disposable Redis.
-- [ ] Run browser/accessibility checks and automated verification, document evidence, and commit task files.
+- [x] Add closed recovery contracts, legacy-compatible storage, and private/public projections.
+- [x] Implement pure presence, grace, deterministic host transfer, and safe handback.
+- [x] Implement authenticated recovery intents, controller guards, and result-safe roster changes.
+- [x] Integrate viewer-scoped bot decisions, bounded reconciliation, snapshot revisions, and TTL-safe transactions.
+- [x] Wire strict API/client preconditions, stale-response rejection, and terminal seat states.
+- [x] Add restrained recovery UI to the lobby, table, and results without changing compact hands.
+- [x] Prove races, privacy, exact-once moves/deals, and expiry behavior against disposable Redis.
+- [x] Run browser/accessibility checks and automated verification, document evidence, and commit task files.
 
 ## Constraints and current-code findings
 
