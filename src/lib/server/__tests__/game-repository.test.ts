@@ -20,17 +20,22 @@ describe("authenticated lobby poll", () => {
     const repository = new RedisGameRepository();
     let state = createGameState("room1234", "a".repeat(32), "Host", 1000);
     vi.spyOn(repository, "readGame").mockImplementation(async () => state);
-    const writes = vi.spyOn(repository, "updateGame").mockImplementation(async (_id, transition) => {
+    const transactions = vi.spyOn(repository, "updateGame").mockImplementation(async (_id, transition) => {
       state = await transition(structuredClone(state));
       return state;
     });
+    const initial = structuredClone(state);
     await repository.pollGame("room1234", state.players[0].id, 5999);
-    expect(writes).not.toHaveBeenCalled();
+    // Every poll now reconciles under WATCH (host/bot deadlines can change
+    // independently). updateGame itself skips persistence for equal states.
+    expect(transactions).toHaveBeenCalledTimes(1);
+    expect(state).toEqual(initial);
     await repository.pollGame("room1234", state.players[0].id, 6000);
-    expect(writes).toHaveBeenCalledTimes(1);
+    expect(transactions).toHaveBeenCalledTimes(2);
     expect(state.players[0].lastSeenAt).toBe(6000);
     await repository.pollGame("room1234", state.players[0].id, 6001);
-    expect(writes).toHaveBeenCalledTimes(1);
+    expect(transactions).toHaveBeenCalledTimes(3);
+    expect(state.players[0].lastSeenAt).toBe(6000);
   });
 });
 
@@ -48,6 +53,7 @@ describe("RedisGameRepository options", () => {
     { ttlSeconds: -1 },
     { ttlSeconds: 1.5 },
     { ttlSeconds: Number.MAX_SAFE_INTEGER + 1 },
+    { ttlSeconds: Number.MAX_SAFE_INTEGER },
     { maxRoomIdAttempts: 0 },
     { maxRoomIdAttempts: 1.5 },
     { maxUpdateAttempts: -1 },

@@ -5,12 +5,12 @@ import { createGameState } from "../game-engine";
 const io = vi.hoisted(() => {
   const exec = vi.fn();
   const transaction = { set: vi.fn(), exec };
-  const client = { watch: vi.fn(), get: vi.fn(), multi: vi.fn() };
+  const client = { watch: vi.fn(), get: vi.fn(), set: vi.fn(), multi: vi.fn() };
   return { exec, transaction, client, release: vi.fn() };
 });
 vi.mock("@/lib/redis", () => ({
   createIsolatedConnection: async () => ({ client: io.client, release: io.release }),
-  getRedis: vi.fn(),
+  getRedis: async () => io.client,
 }));
 
 beforeEach(() => {
@@ -46,4 +46,99 @@ test("does not retry an unrelated Redis failure", async () => {
   })).rejects.toThrow("Connection unavailable");
   expect(io.exec).toHaveBeenCalledTimes(1);
   expect(io.release).toHaveBeenCalledTimes(1);
+});
+
+test.each(["heartbeat", "schedule", "init", "history", "chat", "card"])("revision bumps exactly once with appropriate TTL for %s", async kind => {
+  const state = createGameState("room1234", "aa".repeat(16), "Host", 1000);
+  state.revision = 7;
+  if (kind === "init") delete state.recoveryInitializedAt;
+  if (kind === "card") state.publicCards = [{ id: "ab".repeat(12), number: 5, isRevealed: false }];
+  io.client.get.mockResolvedValue(JSON.stringify(kind === "history" ? { ...state, history: [] } : state));
+  const next = await new RedisGameRepository().updateGame("room1234", current => {
+    current.revision = 500; // A transition is never the authority for the stored revision.
+    if (kind === "heartbeat") current.players[0].lastSeenAt = 6000;
+    if (kind === "schedule") current.botDueAt = 6000;
+    if (kind === "init") current.recoveryInitializedAt = 6000;
+    if (kind === "chat") current.messages.push({ playerName: "Host", content: "hello", timestamp: 6000 });
+    if (kind === "card") current.publicCards![0].isRevealed = true;
+    return current;
+  });
+  expect(next.revision).toBe(8);
+  expect(io.transaction.set).toHaveBeenCalledTimes(1);
+  expect(io.transaction.set.mock.calls[0][2]).toEqual({ expiration: ["chat", "card"].includes(kind) ? { type: "EX", value: 3600 } : "KEEPTTL" });
+  expect(JSON.parse(io.transaction.set.mock.calls[0][1])).toEqual(next);
+});
+
+test("revision-only transitions are no-ops and revision overflow fails before writing", async () => {
+  const repository = new RedisGameRepository();
+  const next = await repository.updateGame("room1234", state => ({ ...state, revision: 999 }));
+  expect(next.revision).toBe(0); expect(io.transaction.set).not.toHaveBeenCalled();
+  const full = createGameState("room1234", "aa".repeat(16), "Host", 1000); full.revision = Number.MAX_SAFE_INTEGER;
+  io.client.get.mockResolvedValue(JSON.stringify(full));
+  await expect(repository.updateGame("room1234", state => ({ ...state, botDueAt: 6000 }))).rejects.toThrow();
+  expect(io.transaction.set).not.toHaveBeenCalled();
+});
+
+test("unchanged heartbeats and real poll no-ops neither write nor bump revision", async () => {
+  const repository = new RedisGameRepository();
+  const state = await repository.pollGame("room1234", "aa".repeat(16), 5999);
+  expect(state!.revision).toBe(0);
+  expect(io.transaction.set).not.toHaveBeenCalled();
+  expect(io.client.watch).toHaveBeenCalledTimes(1);
+});
+
+test.each([NaN, -1, 1.5, Number.MAX_SAFE_INTEGER])("creation with invalid/overflow clock %s never reaches SET", async now => {
+  const repository = new RedisGameRepository({ now: () => now, generateRoomId: () => "room1234" });
+  await expect(repository.createGame({ hostPlayerId: "aa".repeat(16), hostName: "Host" })).rejects.toThrow();
+  expect(io.client.set).not.toHaveBeenCalled();
+});
+
+test("a genuinely legacy first poll initializes defaults and presence without renewing TTL", async () => {
+  const legacy = createGameState("room1234", "aa".repeat(16), "Host", 1000);
+  delete legacy.recoveryInitializedAt; delete legacy.revision; delete legacy.players[0].recovery;
+  const original = structuredClone(legacy);
+  io.client.get.mockResolvedValue(JSON.stringify(legacy));
+  const next = await new RedisGameRepository().pollGame("room1234", "aa".repeat(16), 70_000);
+  expect(next!.revision).toBe(1); expect(next!.recoveryInitializedAt).toBe(70_000);
+  expect(next!.players[0].recovery!.controller).toBe("human");
+  expect(io.transaction.set.mock.calls[0][2]).toEqual({ expiration: "KEEPTTL" });
+  expect(legacy).toEqual(original);
+});
+
+test.each(["controller", "host", "readiness", "timestamp", "wins"])("activity fingerprint retains %s changes", async kind => {
+  await new RedisGameRepository().updateGame("room1234", state => {
+    if (kind === "controller") state.players[0].recovery!.controlRevision++;
+    if (kind === "host") state.players[0].isHost = false;
+    if (kind === "readiness") state.players[0].isReady = true;
+    if (kind === "timestamp") state.timestamp++;
+    if (kind === "wins") state.players[0].wins = 1;
+    return state;
+  });
+  expect(io.transaction.set.mock.calls[0][2]).toEqual({ expiration: { type: "EX", value: 3600 } });
+});
+
+test("WATCH retry bumps from the latest stored revision, once, not per attempted write", async () => {
+  const state = createGameState("room1234", "aa".repeat(16), "Host", 1000); state.revision = 7;
+  io.client.get.mockResolvedValueOnce(JSON.stringify(state)).mockResolvedValueOnce(JSON.stringify({ ...state, revision: 8 }));
+  io.exec.mockRejectedValueOnce(new (class WatchError extends Error {})()).mockResolvedValueOnce([]);
+  const next = await new RedisGameRepository().updateGame("room1234", current => {
+    current.messages.push({ playerName: "Host", content: "hello", timestamp: 1000 }); return current;
+  });
+  expect(next.revision).toBe(9); expect(next.messages).toHaveLength(1);
+});
+
+test("poll shares its bot guard across WATCH retries instead of revealing the next card", async () => {
+  const host = "aa".repeat(16), bot = "bb".repeat(16);
+  const state = createGameState("room1234", host, "Host", 1000);
+  state.gameStage = "stage:in-game"; state.gameSubStage = "sub:playing"; state.botDueAt = 7000;
+  state.players.push({ ...structuredClone(state.players[0]), id: bot, name: "Bot", seat: 2, isHost: false, isPlaying: true, recovery: { controller: "bot", controlRevision: 1, returnRequested: false, excluded: false } });
+  state.publicCards = [{ id: "ab".repeat(12), number: 5, isRevealed: false }];
+  const fresh = structuredClone(state); fresh.revision = 1; fresh.publicCards![0].isRevealed = true;
+  fresh.publicCards!.push({ id: "ac".repeat(12), number: 9, isRevealed: false });
+  io.client.get.mockResolvedValueOnce(JSON.stringify(state)).mockResolvedValueOnce(JSON.stringify(state)).mockResolvedValueOnce(JSON.stringify(fresh));
+  io.exec.mockRejectedValueOnce(new (class WatchError extends Error {})()).mockResolvedValueOnce([]);
+  const next = await new RedisGameRepository().pollGame("room1234", host, 7000);
+  expect(next!.publicCards![1].isRevealed).toBe(false);
+  expect(next!.players[0].lastSeenAt).toBe(7000);
+  expect(next!.revision).toBe(2);
 });

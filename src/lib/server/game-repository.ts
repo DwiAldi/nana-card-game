@@ -2,17 +2,13 @@ import { randomInt } from "node:crypto";
 import { WatchError } from "redis";
 import type { Card, Message, Player, ServerState } from "@/types";
 import { getRedis, createIsolatedConnection } from "@/lib/redis";
-import {
-  ConflictError,
-  SETTLE_DELAY_MS,
-  createGameState,
-  settleIfOverdue,
-} from "./game-engine";
-import { ForbiddenError, NotFoundError, storageFailure } from "./errors";
-import { LOBBY_HEARTBEAT_MS } from "./lobby-state";
+import { ConflictError, createGameState } from "./game-engine";
+import { NotFoundError, storageFailure } from "./errors";
+import { createRoomReconciler } from "./room-reconciliation";
+import { nextControlRevision } from "./recovery-state";
 import { CARD_ID_PATTERN, PLAYER_ID_PATTERN, ROOM_ID_PATTERN } from "./validation";
 import { winningReason, type RoundResult } from "@/lib/round-result";
-import type { SeatRecovery } from "@/lib/room-recovery";
+import { reconnectGraceEndsAt, recoveryOf, type SeatRecovery } from "@/lib/room-recovery";
 
 /**
  * Atomic game store.
@@ -25,8 +21,9 @@ import type { SeatRecovery } from "@/lib/room-recovery";
  * - `createGame` uses `SET key value NX EX <ttl>`, so an existing room is
  *   never overwritten and the room always carries an idle expiry.
  * - `updateGame` watches the room key, reads the current state, applies the
- *   transition to a clone and writes the result with `EX <ttl>` inside the
- *   same transaction. A conflicting write is retried at most
+ *   transition to a clone and commits one next revision. Actual activity uses
+ *   `EX <ttl>`; coordination-only writes keep TTL; no-ops do not write.
+ *   A conflicting write is retried at most
  *   {@link MAX_UPDATE_RETRIES} times (six attempts in total) and then
  *   reported as a 409.
  * - `readGame` is a pure read except for removing deprecated reveal history
@@ -111,10 +108,8 @@ export interface GameRepository {
   /** Applies a transition atomically and returns the new state. */
   updateGame(roomId: string, transition: GameTransition): Promise<ServerState>;
   /**
-   * Reads a room and settles an overdue round through {@link updateGame}.
-   *
-   * A read that has nothing to settle only writes when removing deprecated
-   * history; that cleanup preserves the existing idle expiry.
+   * Atomically reconciles authenticated presence, recovery and due bot play.
+   * Coordination-only changes preserve expiry; no-ops do not write.
    */
   pollGame(roomId: string, playerId: string, now?: number): Promise<ServerState | null>;
 }
@@ -153,6 +148,22 @@ function canonicalJson(value: unknown): string {
   return `{${entries
     .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)
     .join(",")}}`;
+}
+
+/** Presence and scheduling are coordination, not activity that renews expiry. */
+function activityFingerprint(state: ServerState): string {
+  const activity = structuredClone(state);
+  delete activity.revision;
+  delete activity.recoveryInitializedAt;
+  delete activity.botDueAt;
+  for (const player of activity.players) {
+    delete player.lastSeenAt;
+    // Missing legacy recovery already means this same human/default control.
+    // Materializing it on first observation is not new activity. No recovery
+    // field is discarded: every actual control/return/exclusion change counts.
+    player.recovery = recoveryOf(player);
+  }
+  return canonicalJson(activity);
 }
 
 function parseState(raw: string): { state: ServerState; hadHistory: boolean } {
@@ -451,6 +462,9 @@ export class RedisGameRepository implements GameRepository {
     };
     this.keyPrefix = keyPrefix;
     this.ttlSeconds = positiveSafeInteger(options.ttlSeconds ?? GAME_TTL_SECONDS, "ttlSeconds");
+    if (!Number.isSafeInteger(this.ttlSeconds * 1000)) {
+      throw new TypeError("ttlSeconds must be a positive safe integer in milliseconds too");
+    }
     this.now = options.now ?? (() => Date.now());
     this.generateRoomId = options.generateRoomId ?? (() => generateRoomId());
     this.maxRoomIdAttempts = positiveSafeInteger(
@@ -484,7 +498,10 @@ export class RedisGameRepository implements GameRepository {
       if (!ROOM_ID_PATTERN.test(roomId)) {
         throw new Error("Generated room id does not match the room id format");
       }
-      const state = createGameState(roomId, input.hostPlayerId, input.hostName, this.now());
+      const now = this.now();
+      reconnectGraceEndsAt(now);
+      const state = normalizeGameState(createGameState(roomId, input.hostPlayerId, input.hostName, now));
+      if (!state) throw new Error("Invalid initial game state");
       // `NX` makes the creation atomic: an existing room is never
       // overwritten, the write simply fails and a new id is minted.
       const created = await client.set(this.gameKey(roomId), JSON.stringify(state), {
@@ -534,6 +551,10 @@ export class RedisGameRepository implements GameRepository {
           throw new Error("A game transition must return the next game state");
         }
         const bounded = boundChat(next);
+        // Revision authority belongs only to the value read under WATCH. A
+        // transition cannot forge a revision or make a revision-only write.
+        if (current.revision === undefined) delete bounded.revision;
+        else bounded.revision = current.revision;
 
         const unchanged = canonicalJson(bounded) === canonicalJson(current);
         if (unchanged && !hadHistory) {
@@ -542,13 +563,16 @@ export class RedisGameRepository implements GameRepository {
           return current;
         }
 
+        const committed = normalizeGameState({ ...bounded, revision: nextControlRevision(current) });
+        if (!committed) throw new Error("Invalid committed game state");
+        const activityChanged = activityFingerprint(bounded) !== activityFingerprint(current);
         await connection.client
           .multi()
-          .set(key, JSON.stringify(bounded), {
-            expiration: unchanged ? "KEEPTTL" : { type: "EX", value: this.ttlSeconds },
+          .set(key, JSON.stringify(committed), {
+            expiration: activityChanged ? { type: "EX", value: this.ttlSeconds } : "KEEPTTL",
           })
           .exec();
-        return bounded;
+        return committed;
       } catch (error: unknown) {
         if (isWatchConflict(error)) {
           // Somebody else changed the room: read it again and retry.
@@ -570,34 +594,14 @@ export class RedisGameRepository implements GameRepository {
   ): Promise<ServerState | null> {
     const state = await this.readGame(roomId);
     if (!state) return null;
-    if (!state.players.some((player) => player.id === playerId)) {
-      throw new ForbiddenError("You are not in this game");
+    // No stage-specific fast path: even a fresh heartbeat may coincide with
+    // another seat's election/handback deadline. Reuse this closure on retry.
+    const reconcile = createRoomReconciler(playerId, now, { kind: "poll" });
+    try {
+      return await this.updateGame(roomId, reconcile);
+    } catch (error) {
+      if (error instanceof NotFoundError) return null;
+      throw error;
     }
-    if (state.gameStage === "stage:lobby" || state.gameStage === "stage:game-over") {
-      const viewer = state.players.find((player) => player.id === playerId)!;
-      if (viewer.lastSeenAt !== undefined && now >= viewer.lastSeenAt &&
-          now - viewer.lastSeenAt < LOBBY_HEARTBEAT_MS &&
-          (state.gameStage === "stage:lobby" || state.roundResult)) return state;
-      return this.updateGame(roomId, (current) => {
-        if (current.gameStage !== "stage:lobby" && current.gameStage !== "stage:game-over") return current;
-        const next = current.gameStage === "stage:game-over" ? settleIfOverdue(current, playerId, now) : current;
-        const member = next.players.find((player) => player.id === playerId);
-        if (!member) throw new ForbiddenError("You are not in this game");
-        if (member.lastSeenAt !== undefined && now >= member.lastSeenAt &&
-            now - member.lastSeenAt < LOBBY_HEARTBEAT_MS) return next;
-        member.lastSeenAt = now;
-        return next;
-      });
-    }
-    if (state.gameStage !== "stage:in-game" || state.gameSubStage !== "sub:settling") {
-      return state;
-    }
-    if (now - state.timestamp <= SETTLE_DELAY_MS) {
-      return state;
-    }
-    // Settlement goes through the same transaction path as every other
-    // change, so it happens exactly once even when several players poll at
-    // the same time.
-    return this.updateGame(roomId, (current) => settleIfOverdue(current, playerId, now));
   }
 }
