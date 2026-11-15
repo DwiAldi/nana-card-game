@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { MultiplayerAction, PublicGameState } from "@/types";
 import { recoveryOf } from "@/lib/room-recovery";
 import { RecoveryTime } from "./RecoveryBadge";
@@ -10,10 +10,13 @@ import { estimateServerNow } from "@/lib/client-server-clock";
 
 /** One route-level clock; only consumers update, not the table/card tree. */
 export const RoomMonotonicTime = createContext(0);
+/** Effect/event-time reader: includes elapsed time and the latest layout-effect floor. */
+export const RoomServerTimeReader = createContext<(() => number) | undefined>(undefined);
 
 export function RecoveryClock({ state, children, cooldownUntil }: { state: PublicGameState; children: ReactNode; cooldownUntil?: number }) {
   const [clock, setClock] = useState(() => ({ now: estimateServerNow(state) ?? 0, origin: performance.now() }));
   const anchor = useRef(clock);
+  const readServerNow = useCallback(() => anchor.current.now + Math.max(0, performance.now() - anchor.current.origin), []);
   useLayoutEffect(() => {
     const origin = performance.now();
     const serverNow = Math.max(anchor.current.now + Math.max(0, origin - anchor.current.origin), estimateServerNow(state) ?? 0);
@@ -37,7 +40,7 @@ export function RecoveryClock({ state, children, cooldownUntil }: { state: Publi
     schedule(serverNow);
     return () => clearTimeout(timer);
   }, [state, cooldownUntil]);
-  return <RecoveryTime value={clock.now}><RoomMonotonicTime value={clock.origin}>{children}</RoomMonotonicTime></RecoveryTime>;
+  return <RecoveryTime value={clock.now}><RoomMonotonicTime value={clock.origin}><RoomServerTimeReader value={readServerNow}>{children}</RoomServerTimeReader></RoomMonotonicTime></RecoveryTime>;
 }
 
 interface RoomRecoveryProps {

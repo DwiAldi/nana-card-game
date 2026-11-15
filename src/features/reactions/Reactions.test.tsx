@@ -6,7 +6,7 @@ import { ReactionPicker } from "./ReactionPicker";
 import { ReactionBubble } from "./ReactionBubble";
 import { ReactionAnnouncements } from "./ReactionAnnouncements";
 import { RecoveryClock } from "@/features/room-recovery/RoomRecovery";
-import { recordResponseTiming } from "@/lib/client-server-clock";
+import { estimateServerNow, recordResponseTiming } from "@/lib/client-server-clock";
 
 const room = (): PublicGameState => ({ gameId: "r", viewerId: "p", serverNow: 1000, timestamp: 1, gameStage: "stage:lobby", messages: [], publicCards: [], players: [{ id: "p", name: "Maya", seat: 1, isConnected: true, isHost: true, isReady: false, isWinner: false, isPlaying: false, hand: [], collection: [] }] });
 afterEach(() => vi.useRealTimers());
@@ -56,6 +56,42 @@ test("a response between ticks cannot postpone a reaction deadline", () => {
   const view = render(tree(state));
   act(() => vi.advanceTimersByTime(750)); view.rerender(tree(structuredClone(state)));
   act(() => vi.advanceTimersByTime(500)); expect(screen.queryByText("Nice one!")).toBeNull();
+});
+test.each(["snapshot transition", "connection restored", "seat reconnected"])("an expired ID never announces during %s layout/passive effect ordering", transition => {
+  vi.useFakeTimers(); const state = room();
+  if (transition === "seat reconnected") state.players[0].isConnected = false;
+  act(() => vi.advanceTimersByTime(3000));
+  recordResponseTiming(state, 0, performance.now());
+  expect(estimateServerNow(state)).toBe(4000);
+  const tree = (s: PublicGameState, error = "") => <RecoveryClock state={s}>
+    <ReactionBubble player={s.players[0]} /><ReactionPicker state={s} pending={false} onReaction={vi.fn()} />
+    <ReactionAnnouncements state={s} connectionError={error} />
+  </RecoveryClock>;
+  const view = render(tree(state, transition === "connection restored" ? "Offline" : ""));
+  const region = screen.getByRole("status"); const setter = vi.spyOn(region, "textContent", "set");
+  try {
+    // There are no deadlines/ticks: the last published time remains 4000.
+    act(() => vi.advanceTimersByTime(2000));
+    const next = structuredClone(state); next.serverNow = 2000; next.players[0].isConnected = true;
+    next.players[0].reaction = { id: "already-expired", kind: "wow", expiresAt: 5999 };
+    recordResponseTiming(next, 4000, performance.now());
+    expect(estimateServerNow(next)).toBe(3000);
+    // Parent layout advances the floor to 6000; React can flush the child's
+    // previous-render passive effect before publishing the new context scalar.
+    view.rerender(tree(next));
+    expect(setter).not.toHaveBeenCalled(); expect(region.textContent).toBe("");
+    expect(screen.queryByText("Wow!")).toBeNull();
+    expect(screen.getByRole("button", { name: "React" }).getAttribute("aria-disabled")).toBe("false");
+    const active = structuredClone(next); active.players[0].reaction = { id: "still-active", kind: "love", expiresAt: 7000 };
+    view.rerender(tree(active));
+    expect(setter).toHaveBeenCalledTimes(1); expect(region.textContent).toBe("Maya: Love it");
+    expect(screen.getByText("Love it")).toBeDefined();
+    expect(screen.getByRole("button", { name: "React" }).getAttribute("aria-disabled")).toBe("true");
+    view.rerender(tree(structuredClone(active)));
+    act(() => vi.advanceTimersByTime(1000));
+    expect(setter).toHaveBeenCalledTimes(1); expect(screen.queryByText("Love it")).toBeNull();
+    expect(screen.getByRole("button", { name: "React" }).getAttribute("aria-disabled")).toBe("false");
+  } finally { setter.mockRestore(); view.unmount(); }
 });
 test("a reconnect snapshot never announces an old reaction from the disconnected seat", () => {
   const state = room(); state.players[0].isConnected = false;
