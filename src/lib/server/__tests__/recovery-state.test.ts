@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyGameAction, createGameState } from "../game-engine";
+import { applyGameAction, createGameState, settleIfOverdue, SETTLE_DELAY_MS } from "../game-engine";
 import { normalizeGameState } from "../game-repository";
 import { toPublicState } from "../public-state";
 import { storageFailureMessage, toErrorResponse } from "../errors";
@@ -77,6 +77,25 @@ describe("recovery storage contracts", () => {
     expect(normalizeGameState(state)).toEqual(state);
     state.gameStage = "stage:in-game";
     expect(normalizeGameState(state)).toBeNull();
+  });
+
+  it("preserves an excluded finished winner's result, winning cards and wins", () => {
+    let state = applyGameAction(explicit(), { type: "ready", isReady: true }, GUEST, T0);
+    state = applyGameAction(state, { type: "start" }, HOST, T0);
+    state.players[0].wins = 2;
+    state.players[0].hand = [];
+    state.players[1].hand = [];
+    state.publicCards = [1, 2, 3].map(id => ({ id: id.toString(16).padStart(24, "0"), number: 7, isRevealed: true }));
+    state.gameSubStage = "sub:settling";
+    state = settleIfOverdue(state, GUEST, T0 + SETTLE_DELAY_MS + 1);
+    expect(state.gameStage).toBe("stage:game-over");
+    state.players[0].recovery!.excluded = true;
+    expect(normalizeGameState(state)).toEqual(state);
+    const projected = toPublicState(state, GUEST, T0 + 3000);
+    expect(projected.roundResult).toEqual({ roundNumber: 1, winnerId: HOST, reason: "sevens" });
+    expect(projected.players[0]).toMatchObject({ isWinner: true, wins: 3, recovery: { excluded: true } });
+    expect(projected.players[0].collection).toEqual(state.players[0].collection);
+    expect(projected.players[0].collection.map(card => card.number)).toEqual([7, 7, 7]);
   });
 });
 
