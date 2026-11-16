@@ -12,10 +12,10 @@
 
 ## Steps
 
-- [ ] Add the closed reaction contract, pure authoritative send/expiry helpers, projection, and lifecycle clearing.
-- [ ] Wire an isolated reaction API path, TTL preservation, cooldown responses, and deterministic Redis races.
-- [ ] Implement the approved accessible picker/bubbles and independent client request/clock/announcement behavior.
-- [ ] Verify real room flows and responsive/focus behavior, run all gates, record evidence, and commit task files.
+- [x] Add the closed reaction contract, pure authoritative send/expiry helpers, projection, and lifecycle clearing.
+- [x] Wire an isolated reaction API path, TTL preservation, cooldown responses, and deterministic Redis races.
+- [x] Implement the approved accessible picker/bubbles and independent client request/clock/announcement behavior.
+- [x] Verify real room flows and responsive/focus behavior, run all gates, record evidence, and commit task files.
 
 ## Boundaries and design checks
 
