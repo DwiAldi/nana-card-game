@@ -7,7 +7,8 @@ import type {
 } from "@/types";
 import { isConnected, presenceBaseline } from "./lobby-state";
 import { reconnectGraceEndsAt, recoveryOf } from "@/lib/room-recovery";
-import { timerRevisionOf, timerSecondsOf } from "@/lib/reveal-timer";
+import { normalizeRevealTimerState } from "@/lib/reveal-timer";
+import { storageFailure } from "./errors";
 
 /**
  * Public-state serialization.
@@ -94,18 +95,11 @@ export function toPublicState(
   viewerId: string,
   now: number = Date.now(),
 ): PublicGameState {
+  const timer = normalizeRevealTimerState(state);
+  if (!timer) throw storageFailure();
   return {
     gameId: state.gameId,
-    revealTimerSeconds: timerSecondsOf(state),
-    timerRevision: timerRevisionOf(state),
-    ...(state.revealChoice ? { revealChoice: {
-      id: state.revealChoice.id,
-      playerId: state.revealChoice.playerId,
-      roundNumber: state.revealChoice.roundNumber,
-      controlRevision: state.revealChoice.controlRevision,
-      expiresAt: state.revealChoice.expiresAt,
-      startedByTimeout: state.revealChoice.startedByTimeout,
-    } } : {}),
+    ...timer,
     gameStage: state.gameStage,
     gameSubStage: state.gameSubStage ?? null,
     timestamp: state.timestamp,

@@ -7,15 +7,16 @@ import {
   settleIfOverdue,
 } from "../game-engine";
 import { toPublicState } from "../public-state";
+import { storageFailure } from "../errors";
 
 const NOW = 1_700_000_000_000;
 
-it("explicitly projects timer metadata without extra keys or foreign hidden knowledge", () => {
+it("explicitly projects valid timer metadata without foreign hidden knowledge", () => {
   const state = fixtureState();
   state.revealTimerSeconds = 30;
   state.timerRevision = 2;
   state.gameSubStage = "sub:playing";
-  state.revealChoice = { id: "c".repeat(24), playerId: P1, roundNumber: 1, controlRevision: 0, expiresAt: NOW + 30000, startedByTimeout: true, session: "secret" } as NonNullable<ServerState["revealChoice"]>;
+  state.revealChoice = { id: "c".repeat(24), playerId: P1, roundNumber: 1, controlRevision: 0, expiresAt: NOW + 30000, startedByTimeout: true };
   const projected = toPublicState(state, P1, NOW);
   expect(projected.revealTimerSeconds).toBe(30);
   expect(projected.timerRevision).toBe(2);
@@ -25,6 +26,61 @@ it("explicitly projects timer metadata without extra keys or foreign hidden know
   delete state.revealTimerSeconds; delete state.timerRevision; delete state.revealChoice;
   expect(toPublicState(state, P1, NOW)).toMatchObject({ revealTimerSeconds: 0, timerRevision: 0 });
   expect(state.revealTimerSeconds).toBeUndefined();
+});
+
+describe("timer projection fails closed", () => {
+  function timed(): ServerState {
+    const state = fixtureState();
+    state.gameSubStage = "sub:playing";
+    state.revealTimerSeconds = 30;
+    state.timerRevision = 0;
+    state.revealChoice = { id: "c".repeat(24), playerId: P1, roundNumber: 1, controlRevision: 0, expiresAt: NOW + 30000, startedByTimeout: false };
+    return state;
+  }
+  it.each([1, -1, 30.5, "30", null, NaN, Infinity])("rejects invalid duration %s", value => {
+    const state = timed(); Object.assign(state, { revealTimerSeconds: value });
+    expect(() => toPublicState(state, P1, NOW)).toThrow(storageFailure());
+  });
+  it.each([-1, 0.5, "0", null, Number.MAX_SAFE_INTEGER + 1])("rejects unsafe timer revision %s", value => {
+    const state = timed(); Object.assign(state, { timerRevision: value });
+    expect(() => toPublicState(state, P1, NOW)).toThrow(storageFailure());
+  });
+  it.each([
+    { revealTimerSeconds: 0 }, { revealTimerSeconds: undefined },
+    { gameStage: "stage:lobby" }, { gameSubStage: "sub:settling" }, { gameStage: "stage:game-over" },
+  ])("rejects a current choice outside timed play: %j", patch => {
+    const state = timed(); Object.assign(state, patch);
+    expect(() => toPublicState(state, P1, NOW)).toThrow(storageFailure());
+  });
+  it.each([
+    { playerId: "b2".repeat(16) }, { playerId: "not-opaque" },
+    { roundNumber: 2 }, { roundNumber: 1.5 }, { roundNumber: Number.MAX_SAFE_INTEGER + 1 },
+    { controlRevision: 1 }, { controlRevision: -1 },
+    { id: "5-a" }, { id: "c".repeat(25) }, { id: "C".repeat(24) },
+    { expiresAt: -1 }, { expiresAt: 0.5 }, { expiresAt: 29999 },
+    { expiresAt: NaN }, { expiresAt: Infinity }, { expiresAt: Number.MAX_SAFE_INTEGER + 1 },
+    { startedByTimeout: "true" }, { session: "secret" },
+  ])("rejects malformed or wrongly bound choice: %j", patch => {
+    const state = timed(); Object.assign(state.revealChoice!, patch);
+    expect(() => toPublicState(state, P1, NOW)).toThrow(storageFailure());
+  });
+  it("rejects missing active choices and absent, duplicate or excluded active seats", () => {
+    const missing = timed(); delete missing.revealChoice;
+    expect(() => toPublicState(missing, P1, NOW)).toThrow(storageFailure());
+    for (const kind of ["absent", "duplicate", "excluded"] as const) {
+      const state = timed();
+      if (kind === "absent") state.players[0].isPlaying = false;
+      if (kind === "duplicate") state.players[1].isPlaying = true;
+      if (kind === "excluded") state.players[0].recovery = { controller: "human", controlRevision: 0, returnRequested: false, excluded: true };
+      expect(() => toPublicState(state, P1, NOW)).toThrow(storageFailure());
+    }
+  });
+  it("does not treat null round or controller incarnations as legacy defaults", () => {
+    const round = timed(); Object.assign(round, { roundNumber: null });
+    const control = timed();
+    Object.assign(control.players[0], { recovery: { controller: "human", controlRevision: null, returnRequested: false, excluded: false } });
+    for (const state of [round, control]) expect(() => toPublicState(state, P1, NOW)).toThrow(storageFailure());
+  });
 });
 
 /** 32-hex-char player ids, as minted by the session layer. */

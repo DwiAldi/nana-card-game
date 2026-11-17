@@ -72,11 +72,11 @@ describe("configureRevealTimer", () => {
 });
 
 describe("pure reveal choice lifecycle", () => {
-  it("does not mint on observations or repair missing timed choices", () => {
+  it("does not mint on observations and rejects a missing active choice", () => {
     const state = playing(); const makeId = vi.fn(id);
     expect(syncRevealChoice(state, structuredClone(state), 2000, makeId).revealChoice).toEqual(state.revealChoice);
     delete state.revealChoice;
-    expect(syncRevealChoice(state, structuredClone(state), 2000, makeId).revealChoice).toBeUndefined();
+    expect(() => syncRevealChoice(state, structuredClone(state), 2000, makeId)).toThrow();
     expect(makeId).not.toHaveBeenCalled();
   });
   it("resets only for accepted continuing card reveals, not revision/time/chat changes", () => {
@@ -120,10 +120,37 @@ describe("pure reveal choice lifecycle", () => {
     }
     expect(state).toEqual(original);
   });
-  it("never expires settlement, results, Off or a missing choice", () => {
+  it("never expires settlement, results or Off", () => {
     const state = playing();
-    const inactive: ServerState[] = [{ ...state, gameSubStage: "sub:settling" }, { ...state, gameStage: "stage:game-over" }, { ...state, revealTimerSeconds: 0 }, { ...state, revealChoice: undefined }];
+    const inactive: ServerState[] = [{ ...state, gameSubStage: "sub:settling" }, { ...state, gameStage: "stage:game-over" }, { ...state, revealTimerSeconds: 0 }];
     for (const other of inactive) expect(expireRevealChoice(other, 999999, id)).toEqual({ state: other, expired: false });
+  });
+  it("rejects a missing active choice on a continuing reveal without minting or mutation", () => {
+    const before = playing(); delete before.revealChoice;
+    const after = applyGameAction(before, { type: "reveal-public", cardId: before.publicCards![0].id }, host, 2000);
+    const original = structuredClone(after);
+    const makeId = vi.fn(id);
+    expect(() => syncRevealChoice(before, after, 2000, makeId)).toThrow();
+    expect(makeId).not.toHaveBeenCalled();
+    expect(after).toEqual(original);
+    expect(before.revealChoice).toBeUndefined();
+  });
+  it("rejects expiry of a missing active choice without minting or mutation", () => {
+    const state = playing(); delete state.revealChoice;
+    const original = structuredClone(state);
+    const makeId = vi.fn(id);
+    expect(() => expireRevealChoice(state, 99999, makeId)).toThrow();
+    expect(makeId).not.toHaveBeenCalled();
+    expect(state).toEqual(original);
+  });
+  it("rejects dropping the current choice during active-to-active observation or reveal", () => {
+    const before = playing();
+    const observed = structuredClone(before); delete observed.revealChoice;
+    const revealed = applyGameAction(before, { type: "reveal-public", cardId: before.publicCards![0].id }, host, 2000);
+    delete revealed.revealChoice;
+    const makeId = vi.fn(id);
+    for (const after of [observed, revealed]) expect(() => syncRevealChoice(before, after, 2000, makeId)).toThrow();
+    expect(makeId).not.toHaveBeenCalled();
   });
   it("rejects unsafe times and generated ids without mutation", () => {
     const state = playing(); const original = structuredClone(state);

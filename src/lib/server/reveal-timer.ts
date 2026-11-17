@@ -88,6 +88,9 @@ export function syncRevealChoice(
   now: number,
   makeId: () => string,
 ): ServerState {
+  if (acceptsReveal(before) && (!before.revealChoice || (acceptsReveal(after) && !after.revealChoice))) {
+    throw new ConflictError("Active reveal choice is missing. Refresh the room.");
+  }
   if (!acceptsReveal(after)) {
     if (!after.revealChoice) return after;
     const next = { ...after };
@@ -102,7 +105,7 @@ export function syncRevealChoice(
     return { ...after, revealChoice: choiceFor(after, timerDeadline(now, timerSecondsOf(after))!, false, makeId) };
   }
   const choice = before.revealChoice;
-  if (!choice) return after;
+  if (!choice) throw new ConflictError("Active reveal choice is missing. Refresh the room.");
   if (current && choice.controlRevision !== recoveryOf(current).controlRevision) {
     return { ...after, revealChoice: choiceFor(after, choice.expiresAt, choice.startedByTimeout, makeId) };
   }
@@ -115,7 +118,8 @@ export function expireRevealChoice(
   now: number,
   makeId: () => string,
 ): { state: ServerState; expired: boolean } {
-  if (!acceptsReveal(state) || !state.revealChoice) return { state, expired: false };
+  if (!acceptsReveal(state)) return { state, expired: false };
+  if (!state.revealChoice) throw new ConflictError("Active reveal choice is missing. Refresh the room.");
   const active = state.players.filter(player => player.isPlaying);
   const choice = state.revealChoice;
   if (active.length !== 1 || choice.playerId !== active[0].id || recoveryOf(active[0]).excluded ||
