@@ -10,6 +10,7 @@ import { CARD_ID_PATTERN, PLAYER_ID_PATTERN, ROOM_ID_PATTERN } from "./validatio
 import { winningReason, type RoundResult } from "@/lib/round-result";
 import { reconnectGraceEndsAt, recoveryOf, type SeatRecovery } from "@/lib/room-recovery";
 import { isReactionKind, REACTION_DURATION_MS, type SeatReaction } from "@/lib/reactions";
+import { isRevealTimerSeconds, type RevealChoice } from "@/lib/reveal-timer";
 
 /**
  * Atomic game store.
@@ -349,6 +350,17 @@ function normalizeRoundResult(value: unknown): RoundResult | null {
   return { roundNumber: Number(value.roundNumber), winnerId: value.winnerId, reason: value.reason as RoundResult["reason"] };
 }
 
+function normalizeRevealChoice(value: unknown): RevealChoice | null {
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, ["id", "playerId", "roundNumber", "controlRevision", "expiresAt", "startedByTimeout"]) ||
+      typeof value.id !== "string" || !/^[a-f0-9]{24}$/.test(value.id) ||
+      typeof value.playerId !== "string" || !PLAYER_ID_PATTERN.test(value.playerId) ||
+      !Number.isSafeInteger(value.roundNumber) || Number(value.roundNumber) < 1 ||
+      !Number.isSafeInteger(value.controlRevision) || Number(value.controlRevision) < 0 ||
+      !Number.isSafeInteger(value.expiresAt) || Number(value.expiresAt) < 0 ||
+      typeof value.startedByTimeout !== "boolean") return null;
+  return { id: value.id, playerId: value.playerId, roundNumber: Number(value.roundNumber), controlRevision: Number(value.controlRevision), expiresAt: Number(value.expiresAt), startedByTimeout: value.startedByTimeout };
+}
+
 /** Whitelists rooms, dropping the deprecated history field to preserve memory play. */
 export function normalizeGameState(value: unknown): ServerState | null {
   if (
@@ -369,6 +381,9 @@ export function normalizeGameState(value: unknown): ServerState | null {
       "recoveryInitializedAt",
       "revision",
       "botDueAt",
+      "revealTimerSeconds",
+      "timerRevision",
+      "revealChoice",
     ])
   ) {
     return null;
@@ -376,6 +391,17 @@ export function normalizeGameState(value: unknown): ServerState | null {
   if (!Array.isArray(value.players) || !Array.isArray(value.messages)) return null;
   const players = value.players.map(normalizePlayer);
   const messages = value.messages.map(normalizeMessage);
+  if (value.revealTimerSeconds !== undefined && !isRevealTimerSeconds(value.revealTimerSeconds)) return null;
+  if (value.timerRevision !== undefined && (!Number.isSafeInteger(value.timerRevision) || Number(value.timerRevision) < 0)) return null;
+  const choice = value.revealChoice === undefined ? undefined : normalizeRevealChoice(value.revealChoice);
+  if (choice === null) return null;
+  if (choice) {
+    const active = players.filter(player => player?.isPlaying);
+    if (!value.revealTimerSeconds || value.gameStage !== "stage:in-game" || value.gameSubStage !== "sub:playing" ||
+        active.length !== 1 || !active[0] || active[0].id !== choice.playerId ||
+        recoveryOf(active[0]).excluded || recoveryOf(active[0]).controlRevision !== choice.controlRevision ||
+        choice.roundNumber !== (value.roundNumber ?? 1) || choice.expiresAt < Number(value.revealTimerSeconds) * 1000) return null;
+  }
   const result = value.roundResult === undefined ? undefined : normalizeRoundResult(value.roundResult);
   if (result === null || (result && (value.gameStage !== "stage:game-over" ||
       result.roundNumber !== (value.roundNumber ?? 1) ||
@@ -408,6 +434,9 @@ export function normalizeGameState(value: unknown): ServerState | null {
   ) {
     return {
       gameId: value.gameId,
+      ...(value.revealTimerSeconds === undefined ? {} : { revealTimerSeconds: value.revealTimerSeconds as ServerState["revealTimerSeconds"] }),
+      ...(value.timerRevision === undefined ? {} : { timerRevision: Number(value.timerRevision) }),
+      ...(choice === undefined ? {} : { revealChoice: choice }),
       gameStage: value.gameStage,
       ...(value.gameSubStage === undefined ? {} : { gameSubStage: value.gameSubStage }),
       timestamp: Number(value.timestamp),

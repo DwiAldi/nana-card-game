@@ -10,6 +10,23 @@ import { toPublicState } from "../public-state";
 
 const NOW = 1_700_000_000_000;
 
+it("explicitly projects timer metadata without extra keys or foreign hidden knowledge", () => {
+  const state = fixtureState();
+  state.revealTimerSeconds = 30;
+  state.timerRevision = 2;
+  state.gameSubStage = "sub:playing";
+  state.revealChoice = { id: "c".repeat(24), playerId: P1, roundNumber: 1, controlRevision: 0, expiresAt: NOW + 30000, startedByTimeout: true, session: "secret" } as NonNullable<ServerState["revealChoice"]>;
+  const projected = toPublicState(state, P1, NOW);
+  expect(projected.revealTimerSeconds).toBe(30);
+  expect(projected.timerRevision).toBe(2);
+  expect(projected.revealChoice).toEqual({ id: "c".repeat(24), playerId: P1, roundNumber: 1, controlRevision: 0, expiresAt: NOW + 30000, startedByTimeout: true });
+  expect(projected.players[1].hand.every(c => !c.isRevealed && c.number === undefined)).toBe(true);
+  expect(JSON.stringify(projected)).not.toContain("secret");
+  delete state.revealTimerSeconds; delete state.timerRevision; delete state.revealChoice;
+  expect(toPublicState(state, P1, NOW)).toMatchObject({ revealTimerSeconds: 0, timerRevision: 0 });
+  expect(state.revealTimerSeconds).toBeUndefined();
+});
+
 /** 32-hex-char player ids, as minted by the session layer. */
 const P1 = "a1".repeat(16);
 const P2 = "b2".repeat(16);

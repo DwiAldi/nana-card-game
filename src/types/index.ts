@@ -1,11 +1,15 @@
 import type { RoundResult } from "@/lib/round-result";
 import type { SeatRecovery } from "@/lib/room-recovery";
 import type { SeatReaction } from "@/lib/reactions";
+import type { RevealChoice, RevealTimerSeconds } from "@/lib/reveal-timer";
 
 export type GameStagePrefix = `stage:${string}`;
 export type SubStagePrefix = `sub:${string}`;
 
 export interface ServerState {
+  revealTimerSeconds?: RevealTimerSeconds;
+  timerRevision?: number;
+  revealChoice?: RevealChoice;
   recoveryInitializedAt?: number;
   revision?: number;
   botDueAt?: number;
@@ -94,6 +98,9 @@ export interface PublicPlayer {
  * `viewerId` says whose view this projection belongs to.
  */
 export interface PublicGameState {
+  revealTimerSeconds?: RevealTimerSeconds;
+  timerRevision?: number;
+  revealChoice?: RevealChoice;
   revision?: number;
   serverNow?: number;
   roundNumber?: number;

@@ -104,6 +104,8 @@ export function createGameState(
     gameId,
     recoveryInitializedAt: now,
     revision: 0,
+    revealTimerSeconds: 0,
+    timerRevision: 0,
     roundNumber: 1,
     gameStage: "stage:lobby",
     gameSubStage: null,

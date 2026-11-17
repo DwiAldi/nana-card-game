@@ -14,6 +14,12 @@ import type { GameEngineDeps } from "../game-engine";
 
 const NOW = 1_700_000_000_000;
 
+it("creates explicit Off configuration without a reveal choice", () => {
+  const state = createGameState("room1234", "a".repeat(32), "Host", NOW);
+  expect(state).toMatchObject({ revealTimerSeconds: 0, timerRevision: 0 });
+  expect(state.revealChoice).toBeUndefined();
+});
+
 /** 32-hex-char player ids, as minted by the session layer. */
 const P1 = "a1".repeat(16);
 const P2 = "b2".repeat(16);
