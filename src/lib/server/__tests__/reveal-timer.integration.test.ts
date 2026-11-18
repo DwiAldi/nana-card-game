@@ -5,7 +5,10 @@ import type { ServerState } from "@/types";
 import { closeRedis } from "@/lib/redis";
 import { recoveryOf } from "@/lib/room-recovery";
 import { timerRevisionOf, type RevealTimerSeconds } from "@/lib/reveal-timer";
+import { findUnrevealedCardId } from "@/lib/game-helper";
 import { RedisGameRepository, type GameTransition } from "../game-repository";
+import { unwrapRoomWrite } from "../game-repository";
+import { ConflictError } from "../errors";
 import { applyGameAction, type GameAction } from "../game-engine";
 import { configureRevealTimer } from "../reveal-timer";
 import { createRoomCommand } from "../room-command";
@@ -206,6 +209,56 @@ afterAll(async () => {
     expect(next.publicCards!.map(c => c.isRevealed)).toEqual([true, false, false, false]);
     expect(next.revealChoice).toMatchObject({ playerId: H, expiresAt: DEADLINE, startedByTimeout: false });
     expect(next.revealChoice!.id).not.toBe(CHOICE);
+  });
+  it.each(["min", "max"] as const)("human %s WATCH retry pins its automatically captured endpoint even with timer Off", async minMax => {
+    const s = await seed(); s.revealTimerSeconds = 0; delete s.revealChoice;
+    s.players[1].hand = [card(80, 5), card(81, 5), card(82, 5)];
+    await store(s);
+    const originalId = s.players[1].hand[minMax === "min" ? 0 : 2].id;
+    const nextId = s.players[1].hand[1].id;
+    const intent = { type: "reveal-player", targetPlayerId: G, minMax } as const;
+    expect(intent).not.toHaveProperty("selectedCardId");
+    expect(findUnrevealedCardId(s.players[1].hand, minMax)).toBe(originalId);
+    const command = action(s, H, intent);
+    const watchedReads: ServerState[] = [], candidates: ServerState[] = [];
+    const pending = paused(s, async current => {
+      watchedReads.push(structuredClone(current));
+      const candidate = await command.transition(current);
+      candidates.push(structuredClone(unwrapRoomWrite(candidate)));
+      return candidate;
+    });
+    let winner!: ServerState, winnerAttempts = 0;
+    try {
+      await pending.ready;
+      expect(pending.attempts()).toBe(1); expect(pending.firstRead()).toEqual(s);
+      expect(watchedReads).toEqual([s]); expect(candidates).toHaveLength(1);
+      expect(candidates[0].players[1].hand).toEqual(s.players[1].hand.map(c => ({ ...c, isRevealed: c.id === originalId })));
+      expect(candidates[0].gameSubStage).toBe("sub:playing");
+      expect(await read(s)).toEqual(s); // first candidate has not committed
+      const competing = action(s, H, intent); // another human command, also no manual target token
+      winner = await repo.updateGame(s.gameId, current => { winnerAttempts++; return competing.transition(current); });
+      expect(competing.rejection()).toBeUndefined(); expect(winnerAttempts).toBe(1);
+      expect(winner.revision).toBe(s.revision! + 1);
+      expect(winner.players[1].hand).toEqual(candidates[0].players[1].hand);
+      expect(findUnrevealedCardId(winner.players[1].hand, minMax)).toBe(nextId);
+      expect(winner.players[1].hand.find(c => c.id === nextId)!.isRevealed).toBe(false);
+      expect(winner.gameSubStage).toBe("sub:playing");
+      expect(control(winner)).toEqual(control(s)); expect(winner.players.find(p => p.isPlaying)!.id).toBe(H);
+      expect(winner).not.toHaveProperty("revealChoice"); // no choice/controller/turn guard can mask target pinning
+    } finally { pending.release(); await pending.outcome; }
+    const outcome = await pending.outcome;
+    expect(pending.attempts()).toBe(2); expect(watchedReads).toEqual([s, winner]);
+    expect(findUnrevealedCardId(watchedReads[0].players[1].hand, minMax)).toBe(originalId);
+    expect(findUnrevealedCardId(watchedReads[1].players[1].hand, minMax)).toBe(nextId);
+    const next = await read(s);
+    expect(next.players[1].hand.filter(c => c.isRevealed).map(c => c.id)).toEqual([originalId]);
+    expect(next.players[1].hand.find(c => c.id === nextId)!.isRevealed).toBe(false);
+    expect(next.revision).toBe(s.revision! + 1); expect(next).toEqual(winner);
+    expect(outcome.error).toBeInstanceOf(ConflictError);
+    expect((outcome.error as Error).message).toMatch(/selected card changed/i);
+    expect(outcome.value).toBeUndefined(); expect(candidates).toHaveLength(1);
+    expect(command.rejection()).toBeUndefined(); // transition itself rejected before any retry write
+    expect(s.players[1].hand.every(c => !c.isRevealed)).toBe(true);
   });
   it("old choice is rejected in the same player's later turn, even with fresh turn/controller tokens", async () => {
     const s = await seed(); let next = s;
