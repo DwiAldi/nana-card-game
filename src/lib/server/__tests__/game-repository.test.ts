@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { RedisGameRepository, normalizeGameState } from "@/lib/server/game-repository";
+import { RedisGameRepository, normalizeGameState, unwrapRoomWrite } from "@/lib/server/game-repository";
 import { createGameState } from "../game-engine";
 
 describe("persisted lobby compatibility", () => {
@@ -33,7 +33,7 @@ describe("authenticated lobby poll", () => {
     let state = createGameState("room1234", "a".repeat(32), "Host", 1000);
     const reads = vi.spyOn(repository, "readGame");
     const transactions = vi.spyOn(repository, "updateGame").mockImplementation(async (_id, transition) => {
-      state = await transition(structuredClone(state));
+      state = unwrapRoomWrite(await transition(structuredClone(state)));
       return state;
     });
     const initial = structuredClone(state);

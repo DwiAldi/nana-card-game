@@ -170,3 +170,15 @@ test.each([NaN, -1, 1.5, Number.MAX_SAFE_INTEGER])("invalid/overflow clock %s fa
   const state = room(), before = structuredClone(state);
   expect(() => poll(state, now)).toThrow(); expect(state).toEqual(before);
 });
+
+test("legacy state-returning reconciliation observes timed deadlines and never repairs a missing active choice", () => {
+  const state = room(); state.revealTimerSeconds = 30;
+  state.players[0].id = "a".repeat(32); state.players[1].id = "b".repeat(32);
+  state.revealChoice = { id: "c".repeat(24), playerId: state.players[1].id, roundNumber: 1, controlRevision: 2, expiresAt: NOW + 30000, startedByTimeout: false };
+  expect(poll(state, NOW, state.players[0].id).revealChoice).toEqual(state.revealChoice);
+  const next = poll(state, NOW + 30000, state.players[0].id);
+  expect(next.revealChoice).toMatchObject({ playerId: state.players[0].id, expiresAt: NOW + 60000 });
+  expect(revealed(next)).toBe(0);
+  delete state.revealChoice;
+  expect(() => poll(state, NOW, state.players[0].id)).toThrow(/missing/i);
+});

@@ -20,6 +20,7 @@ import { finalizeRoundResult } from "./round-result";
 import { recoveryOf, type ControlPrecondition } from "@/lib/room-recovery";
 import { nextControlRevision, reconcileRecovery } from "./recovery-state";
 import { applyRecoveryAction, type RecoveryIntent } from "./recovery-actions";
+import { syncRevealChoice } from "./reveal-timer";
 
 /**
  * Authorized game transitions.
@@ -73,6 +74,7 @@ export type GameAction =
 export interface GameEngineDeps {
   generateCardId: () => string;
   shuffle: <T>(items: T[]) => T[];
+  generateChoiceId?: () => string;
 }
 
 function cryptoShuffle<T>(items: T[]): T[] {
@@ -205,6 +207,18 @@ function requireResultRound(state: ServerState, roundNumber: number): void {
  * the route layer can map them straight to a safe HTTP response.
  */
 export function applyGameAction(
+  state: ServerState,
+  action: GameAction,
+  playerId: string,
+  now: number,
+  deps: GameEngineDeps = defaultGameEngineDeps,
+  context?: GameExecutionContext,
+): ServerState {
+  return syncRevealChoice(state, applyAction(state, action, playerId, now, deps, context), now,
+    deps.generateChoiceId ?? (() => randomBytes(12).toString("hex")));
+}
+
+function applyAction(
   state: ServerState,
   action: GameAction,
   playerId: string,
@@ -399,6 +413,15 @@ export function applyGameAction(
  * returned unchanged.
  */
 export function settleIfOverdue(
+  state: ServerState,
+  playerId: string,
+  now: number,
+  makeChoiceId: () => string = () => randomBytes(12).toString("hex"),
+): ServerState {
+  return syncRevealChoice(state, settle(state, playerId, now), now, makeChoiceId);
+}
+
+function settle(
   state: ServerState,
   playerId: string,
   now: number,

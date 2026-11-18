@@ -4,7 +4,7 @@ import type { Card, Message, Player, ServerState } from "@/types";
 import { getRedis, createIsolatedConnection } from "@/lib/redis";
 import { ConflictError, createGameState } from "./game-engine";
 import { NotFoundError, storageFailure } from "./errors";
-import { createRoomReconciler } from "./room-reconciliation";
+import { createRoomCommand } from "./room-command";
 import { nextControlRevision } from "./recovery-state";
 import { CARD_ID_PATTERN, PLAYER_ID_PATTERN, ROOM_ID_PATTERN } from "./validation";
 import { winningReason, type RoundResult } from "@/lib/round-result";
@@ -92,9 +92,20 @@ export interface CreateGameInput {
  * The transition receives a clone and returns the next state. It may be
  * asynchronous: the repository awaits the result and validates its shape
  * before anything is written. It must not mutate anything outside the
- * clone and must throw an `ApiError` to reject the change.
+ * clone. Throw an `ApiError` to reject without writing; a command can instead
+ * return a RoomWrite and report an intent rejection only after its commit.
  */
-export type GameTransition = (state: ServerState) => ServerState | Promise<ServerState>;
+export interface RoomWrite {
+  state: ServerState;
+  preserveIdleExpiry: true;
+}
+export type GameTransitionResult = ServerState | RoomWrite;
+export type GameTransition = (state: ServerState) => GameTransitionResult | Promise<GameTransitionResult>;
+
+/** Internal write instructions never belong in the stored/public document. */
+export function unwrapRoomWrite(result: GameTransitionResult): ServerState {
+  return "preserveIdleExpiry" in result ? result.state : result;
+}
 
 /**
  * Storage contract for game rooms.
@@ -152,12 +163,13 @@ function canonicalJson(value: unknown): string {
     .join(",")}}`;
 }
 
-/** Presence, scheduling and ephemeral reactions do not renew idle expiry. */
+/** Presence, scheduling, choice bookkeeping and reactions do not renew expiry. */
 function activityFingerprint(state: ServerState): string {
   const activity = structuredClone(state);
   delete activity.revision;
   delete activity.recoveryInitializedAt;
   delete activity.botDueAt;
+  delete activity.revealChoice;
   for (const player of activity.players) {
     delete player.lastSeenAt;
     delete player.reaction;
@@ -569,7 +581,9 @@ export class RedisGameRepository implements GameRepository {
         // The transition may be asynchronous; awaiting it here keeps a
         // promise from being serialized as an empty document.
         const transitioned = await transition(structuredClone(current));
-        const next = normalizeGameState(transitioned);
+        const preserveIdleExpiry = isPlainRecord(transitioned) && transitioned.preserveIdleExpiry === true &&
+          hasOnlyKeys(transitioned, ["state", "preserveIdleExpiry"]);
+        const next = normalizeGameState(preserveIdleExpiry ? transitioned.state : transitioned);
         if (!next || next.gameId !== roomId) {
           throw new Error("A game transition must return the next game state");
         }
@@ -588,7 +602,7 @@ export class RedisGameRepository implements GameRepository {
 
         const committed = normalizeGameState({ ...bounded, revision: nextControlRevision(current) });
         if (!committed) throw new Error("Invalid committed game state");
-        const activityChanged = activityFingerprint(bounded) !== activityFingerprint(current);
+        const activityChanged = !preserveIdleExpiry && activityFingerprint(bounded) !== activityFingerprint(current);
         await connection.client
           .multi()
           .set(key, JSON.stringify(committed), {
@@ -613,14 +627,14 @@ export class RedisGameRepository implements GameRepository {
   async pollGame(
     roomId: string,
     playerId: string,
-    now: number = this.now(),
+    now?: number,
   ): Promise<ServerState | null> {
     // No stage-specific fast path: even a fresh heartbeat may coincide with
     // another seat's election/handback deadline. Reuse this closure on retry.
     // Authorization runs under WATCH before any write, including legacy cleanup.
-    const reconcile = createRoomReconciler(playerId, now, { kind: "poll" });
+    const command = createRoomCommand(playerId, now ?? this.now, { kind: "poll" });
     try {
-      return await this.updateGame(roomId, reconcile);
+      return await this.updateGame(roomId, command.transition);
     } catch (error) {
       if (error instanceof NotFoundError) return null;
       throw error;

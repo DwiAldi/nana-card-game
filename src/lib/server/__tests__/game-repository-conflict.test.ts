@@ -2,6 +2,19 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { RedisGameRepository } from "../game-repository";
 import { createGameState } from "../game-engine";
 import { ForbiddenError } from "../errors";
+import { createRoomCommand } from "../room-command";
+
+const host = "aa".repeat(16), guest = "bb".repeat(16), choiceId = "cc".repeat(12);
+function timedRoom() {
+  const state = createGameState("room1234", host, "Host", 1000);
+  state.gameStage = "stage:in-game"; state.gameSubStage = "sub:playing";
+  state.revealTimerSeconds = 30; state.players[0].isPlaying = true;
+  state.players.push({ ...structuredClone(state.players[0]), id: guest, name: "Guest", seat: 2, isHost: false, isPlaying: false });
+  state.publicCards = [{ id: "ab".repeat(12), number: 5, isRevealed: false }];
+  state.revealChoice = { id: choiceId, playerId: host, roundNumber: 1, controlRevision: 0, expiresAt: 31000, startedByTimeout: false };
+  return state;
+}
+const timedReveal = { kind: "action" as const, action: { type: "reveal-public" as const, cardId: "ab".repeat(12) }, context: { kind: "human" as const, roundNumber: 1, controlRevision: 0 }, timerRevision: 0, choiceId };
 
 const io = vi.hoisted(() => {
   const exec = vi.fn();
@@ -174,4 +187,67 @@ test("missing-room poll returns null without writing; other storage errors propa
   io.client.get.mockRejectedValueOnce(new Error("Connection unavailable"));
   await expect(repository.pollGame("room1234", "aa".repeat(16), 7000)).rejects.toThrow("Connection unavailable");
   expect(io.exec).not.toHaveBeenCalled();
+});
+
+test("explicit idle-expiry preservation unwraps before validation and serialization", async () => {
+  const next = await new RedisGameRepository().updateGame("room1234", state => ({
+    state: { ...state, timestamp: 9000 }, preserveIdleExpiry: true,
+  }));
+  expect(next.timestamp).toBe(9000); expect(next.revision).toBe(1);
+  expect(io.transaction.set.mock.calls[0][2]).toEqual({ expiration: "KEEPTTL" });
+  expect(JSON.parse(io.transaction.set.mock.calls[0][1])).toEqual(next);
+  expect(next).not.toHaveProperty("preserveIdleExpiry");
+});
+
+test("an unchanged state in a write envelope still skips persistence and revision churn", async () => {
+  const next = await new RedisGameRepository().updateGame("room1234", state => ({ state, preserveIdleExpiry: true }));
+  expect(next.revision).toBe(0);
+  expect(io.transaction.set).not.toHaveBeenCalled();
+});
+
+test("deadline bookkeeping alone preserves TTL, while timer configuration remains activity", async () => {
+  io.client.get.mockResolvedValue(JSON.stringify(timedRoom()));
+  await new RedisGameRepository().updateGame("room1234", state => ({ ...state, revealChoice: { ...state.revealChoice!, id: "dd".repeat(12) } }));
+  expect(io.transaction.set.mock.calls[0][2]).toEqual({ expiration: "KEEPTTL" });
+  io.client.get.mockResolvedValue(JSON.stringify(createGameState("room1234", host, "Host", 1000)));
+  await new RedisGameRepository().updateGame("room1234", state => ({ ...state, revealTimerSeconds: 60, timerRevision: 1 }));
+  expect(io.transaction.set.mock.calls[1][2]).toEqual({ expiration: { type: "EX", value: 3600 } });
+});
+
+test("poll reads a fresh production clock after WATCH retry and commits only one timeout with KEEPTTL", async () => {
+  const state = timedRoom(); io.client.get.mockResolvedValue(JSON.stringify(state));
+  io.exec.mockRejectedValueOnce(new (class WatchError extends Error {})()).mockResolvedValueOnce([]);
+  const clock = vi.fn().mockReturnValueOnce(30999).mockReturnValueOnce(31000);
+  const next = await new RedisGameRepository({ now: clock }).pollGame("room1234", host);
+  expect(clock).toHaveBeenCalledTimes(2);
+  expect(next!.revealChoice).toMatchObject({ playerId: guest, expiresAt: 61000, startedByTimeout: true });
+  expect(next!.revision).toBe(1);
+  expect(io.transaction.set.mock.calls.at(-1)![2]).toEqual({ expiration: "KEEPTTL" });
+});
+
+test("a reveal retry crossing expiry commits timeout before its provisional 409", async () => {
+  io.client.get.mockResolvedValue(JSON.stringify(timedRoom()));
+  io.exec.mockRejectedValueOnce(new (class WatchError extends Error {})()).mockResolvedValueOnce([]);
+  const clock = vi.fn().mockReturnValueOnce(30999).mockReturnValueOnce(31000);
+  const command = createRoomCommand(host, clock, timedReveal);
+  const next = await new RedisGameRepository().updateGame("room1234", command.transition);
+  expect(command.rejection()?.status).toBe(409);
+  expect(next.players.map(p => p.isPlaying)).toEqual([false, true]);
+  expect(next.publicCards![0].isRevealed).toBe(false);
+  expect(next.revision).toBe(1);
+  expect(io.transaction.set.mock.calls[0][2]).toEqual({ expiration: { type: "EX", value: 3600 } });
+  expect(io.transaction.set.mock.calls[1][2]).toEqual({ expiration: "KEEPTTL" });
+  expect(JSON.parse(io.transaction.set.mock.calls[1][1])).toEqual(next);
+});
+
+test("storage failure wins over a provisional late-reveal rejection", async () => {
+  io.client.get.mockResolvedValue(JSON.stringify(timedRoom()));
+  io.exec.mockRejectedValueOnce(new Error("Storage unavailable"));
+  const command = createRoomCommand(host, 31000, timedReveal);
+  await expect((async () => {
+    const state = await new RedisGameRepository().updateGame("room1234", command.transition);
+    const rejection = command.rejection(); if (rejection) throw rejection;
+    return state;
+  })()).rejects.toThrow("Storage unavailable");
+  expect(io.exec).toHaveBeenCalledTimes(1);
 });

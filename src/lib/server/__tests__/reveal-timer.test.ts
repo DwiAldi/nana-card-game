@@ -95,7 +95,8 @@ describe("pure reveal choice lifecycle", () => {
     const before = lobby(); before.revealTimerSeconds = 30;
     expect(syncRevealChoice(before, state, 2000, id).revealChoice!.expiresAt).toBe(32000);
     const settling: ServerState = { ...state, gameSubStage: "sub:settling" }; delete settling.revealChoice;
-    const settled = settleIfOverdue(settling, host, 4000);
+    const settled = settleIfOverdue(settling, host, 4000, id);
+    expect(settled.revealChoice).toMatchObject({ id: id(), playerId: guest, expiresAt: 34000 });
     expect(syncRevealChoice(settling, settled, 4000, id).revealChoice).toMatchObject({ playerId: guest, expiresAt: 34000, startedByTimeout: false });
   });
   it("controller replacement rotates the token without extending or losing timeout flag", () => {
@@ -127,13 +128,14 @@ describe("pure reveal choice lifecycle", () => {
   });
   it("rejects a missing active choice on a continuing reveal without minting or mutation", () => {
     const before = playing(); delete before.revealChoice;
-    const after = applyGameAction(before, { type: "reveal-public", cardId: before.publicCards![0].id }, host, 2000);
+    const after = structuredClone(before); after.publicCards![0].isRevealed = true;
     const original = structuredClone(after);
     const makeId = vi.fn(id);
     expect(() => syncRevealChoice(before, after, 2000, makeId)).toThrow();
     expect(makeId).not.toHaveBeenCalled();
     expect(after).toEqual(original);
     expect(before.revealChoice).toBeUndefined();
+    expect(() => applyGameAction(before, { type: "reveal-public", cardId: before.publicCards![0].id }, host, 2000)).toThrow(/missing/i);
   });
   it("rejects expiry of a missing active choice without minting or mutation", () => {
     const state = playing(); delete state.revealChoice;
@@ -170,7 +172,8 @@ describe("pure reveal choice lifecycle", () => {
   it("starts a fresh deal and does not mutate either transition snapshot", () => {
     const state = lobby(); state.revealTimerSeconds = 60;
     let serial = 0;
-    const dealt = applyGameAction(state, { type: "start" }, host, 2000, { generateCardId: () => (++serial).toString(16).padStart(24, "0"), shuffle: items => items });
+    const dealt = applyGameAction(state, { type: "start" }, host, 2000, { generateCardId: () => (++serial).toString(16).padStart(24, "0"), shuffle: items => items, generateChoiceId: id });
+    expect(dealt.revealChoice).toEqual({ id: id(), playerId: host, roundNumber: 1, controlRevision: 0, expiresAt: 62000, startedByTimeout: false });
     const original = structuredClone(dealt);
     expect(syncRevealChoice(state, dealt, 2000, id).revealChoice).toEqual({ id: id(), playerId: host, roundNumber: 1, controlRevision: 0, expiresAt: 62000, startedByTimeout: false });
     expect(dealt).toEqual(original);

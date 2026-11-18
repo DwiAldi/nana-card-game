@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ServerState } from "@/types";
 import { createGameState } from "@/lib/server/game-engine";
 import type { GameRepository, GameTransition } from "@/lib/server/game-repository";
+import { unwrapRoomWrite } from "@/lib/server/game-repository";
 import type { RateLimiter, RateLimitRequest, RateLimitResult } from "@/lib/server/rate-limit";
 import {
   InMemorySessionStore,
@@ -45,7 +46,7 @@ class MemoryRepository implements GameRepository {
   async updateGame(_roomId: string, transition: GameTransition) {
     if (this.failure) throw this.failure;
     if (!this.state) throw new Error("missing");
-    this.state = await transition(structuredClone(this.state));
+    this.state = unwrapRoomWrite(await transition(structuredClone(this.state)));
     return structuredClone(this.state);
   }
 
@@ -210,12 +211,12 @@ describe("secure game API", () => {
       const clock = vi.fn(() => 2000);
       class RetryingRepository extends MemoryRepository {
         override async updateGame(_id: string, transition: GameTransition) {
-          const a = await transition(structuredClone(this.state!));
-          const b = await transition(structuredClone(this.state!));
+          const a = unwrapRoomWrite(await transition(structuredClone(this.state!)));
+          const b = unwrapRoomWrite(await transition(structuredClone(this.state!)));
           expect(a.players[0].reaction).toEqual(b.players[0].reaction);
           expect(clock).toHaveBeenCalledTimes(1);
           const latest = structuredClone(a);
-          this.state = await transition(latest);
+          this.state = unwrapRoomWrite(await transition(latest));
           return this.state;
         }
       }
@@ -231,7 +232,7 @@ describe("secure game API", () => {
           const latest = structuredClone(this.state!);
           if (change === "round") latest.roundNumber = 2;
           else latest.players[0].recovery!.controlRevision++;
-          return transition(latest);
+          return unwrapRoomWrite(await transition(latest));
         }
       }
       const repository = new RetryingRepository();
@@ -251,11 +252,11 @@ describe("secure game API", () => {
       override async updateGame(_roomId: string, transition: GameTransition) {
         expect(factory).toHaveBeenCalledTimes(1);
         const current = structuredClone(this.state!);
-        const candidate = await transition(current);
+        const candidate = unwrapRoomWrite(await transition(current));
         expect(candidate.messages[0].content).toBe("hello");
         const fresh = structuredClone(this.state!);
         fresh.players[0].recovery = { ...recoveryOf(fresh.players[0]), controlRevision: 4 };
-        this.state = await transition(fresh);
+        this.state = unwrapRoomWrite(await transition(fresh));
         return structuredClone(this.state);
       }
     }
@@ -560,7 +561,7 @@ describe("secure game API", () => {
         if (!this.state) throw new Error("missing");
         const call = this.arrivals;
         this.arrivals += 1;
-        const candidate = await transition(structuredClone(this.state));
+        const candidate = unwrapRoomWrite(await transition(structuredClone(this.state)));
         if (this.arrivals === 2) this.release();
         await this.ready;
         if (call === 0) {
@@ -569,7 +570,7 @@ describe("secure game API", () => {
           return structuredClone(candidate);
         }
         await this.committed;
-        return transition(structuredClone(this.state));
+        return unwrapRoomWrite(await transition(structuredClone(this.state)));
       }
     }
     const repository = new RetryingRepository();
