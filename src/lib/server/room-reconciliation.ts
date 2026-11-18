@@ -3,7 +3,7 @@ import type { ServerState } from "@/types";
 import { findUnrevealedCardId } from "@/lib/game-helper";
 import { recoveryOf } from "@/lib/room-recovery";
 import { applyGameAction, defaultGameEngineDeps, settleIfOverdue, type GameAction, type GameExecutionContext, type GameEngineDeps } from "./game-engine";
-import { ConflictError, RoomSeatUnavailableError, type ApiError } from "./errors";
+import { ApiError, ConflictError, RoomSeatUnavailableError } from "./errors";
 import type { GameTransitionResult } from "./game-repository";
 import { expireRevealChoice, syncRevealChoice } from "./reveal-timer";
 import { timerRevisionOf, timerSecondsOf } from "@/lib/reveal-timer";
@@ -107,7 +107,6 @@ export function createRoomTransition(
       chatContext ??= { kind: "human", roundNumber: state.roundNumber ?? 1, controlRevision: recoveryOf(owner).controlRevision };
     }
     const previousActive = activeKey(state);
-    const reveal = options.kind === "action" && (options.action.type === "reveal-public" || options.action.type === "reveal-player");
     if (options.kind === "action" && (options.action.type === "reveal-public" || options.action.type === "reveal-player")) {
       const action = options.action;
       humanGuard ??= {
@@ -125,8 +124,14 @@ export function createRoomTransition(
 
     const timeout = expireRevealChoice(next, now, makeId);
     if (timeout.expired) {
-      if (reveal) rejectAfterCommit(new ConflictError("Reveal choice expired. Refresh the room."));
-      return { state: timeout.state, preserveIdleExpiry: true };
+      next = timeout.state;
+      if (options.kind === "poll") return { state: next, preserveIdleExpiry: true };
+      // Chat can still apply independently of the expired turn. Every skipped
+      // control intent must report a conflict, never a false success.
+      if (options.action.type !== "chat") {
+        rejectAfterCommit(new ConflictError("The turn expired. Refresh the room before retrying this action."));
+        return { state: next, preserveIdleExpiry: true };
+      }
     }
 
     if (options.kind !== "poll") {
@@ -141,7 +146,15 @@ export function createRoomTransition(
       }
       const beforeAction = activeKey(next);
       const context = options.kind === "chat" ? chatContext! : options.context;
-      const acted = applyGameAction(next, action, ownerId, now, { ...(options.engineDeps ?? defaultGameEngineDeps), generateChoiceId: makeId }, context);
+      let acted: ServerState;
+      try {
+        acted = applyGameAction(next, action, ownerId, now, { ...(options.engineDeps ?? defaultGameEngineDeps), generateChoiceId: makeId }, context);
+      } catch (error) {
+        if (!timeout.expired || !(error instanceof ApiError) || error.status >= 500) throw error;
+        // A stale chat context cannot roll back due progress or renew idle TTL.
+        rejectAfterCommit(new ConflictError("The action context changed. Refresh the room."));
+        return { state: next, preserveIdleExpiry: true };
+      }
       next = syncRevealChoice(acted, reconcileRecovery(acted, now), now, makeId);
       return activeKey(next) !== beforeAction || next.gameStage !== "stage:in-game" || next.gameSubStage !== "sub:playing"
         ? withoutDeadline(next) : next;

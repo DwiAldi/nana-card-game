@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import type { ServerState } from "@/types";
-import { createGameState } from "../game-engine";
+import { createGameState, type GameAction } from "../game-engine";
 import { createRoomCommand } from "../room-command";
 import { applyReaction } from "../reactions";
 import type { GameTransitionResult } from "../game-repository";
@@ -73,14 +73,60 @@ test("foreign and excluded owners cannot commit a due timeout", async () => {
   await expect(Promise.resolve().then(() => createRoomCommand(host, 31000, reveal).transition(state))).rejects.toThrow();
 });
 
-test("long absence expires only once, without dispatching a due bot or applying chat", async () => {
+test("long absence expires only once, without dispatching a due bot", async () => {
   const state = room(); state.players[1].recovery!.controller = "bot"; state.botDueAt = 1;
   const command = createRoomCommand(host, 900000, { kind: "poll", makeChoiceId: makeId });
   const next = unwrap(await command.transition(state));
   expect(next.revealChoice).toMatchObject({ playerId: guest, expiresAt: 930000 });
   expect(next.publicCards!.every(c => !c.isRevealed)).toBe(true); expect(next.botDueAt).toBeUndefined();
-  const chat = unwrap(await createRoomCommand(host, 900000, { kind: "chat", action: { type: "chat", message: "hi" }, makeChoiceId: makeId }).transition(state));
-  expect(chat.messages).toEqual([]);
+});
+
+test.each(["chat", "action"] as const)("valid %s appends after one timeout without further gameplay and retains ordinary activity", async kind => {
+  const state = room(); state.players[1].recovery!.controller = "bot"; state.botDueAt = 1;
+  const action = { type: "chat" as const, message: "hi" }, makeChoiceId = vi.fn(makeId);
+  const options = kind === "chat" ? { kind, action, makeChoiceId } : { kind, action, makeChoiceId, context: reveal.context };
+  const command = createRoomCommand(host, 900000, options);
+  const result = await command.transition(state), next = unwrap(result);
+  expect(next.messages).toEqual([{ playerName: "Host", content: "hi", timestamp: 900000 }]);
+  expect(command.rejection()).toBeUndefined();
+  expect(result).not.toHaveProperty("preserveIdleExpiry");
+  expect(next.revealChoice).toMatchObject({ playerId: guest, expiresAt: 930000, startedByTimeout: true });
+  expect(next.players.map(p => p.isPlaying)).toEqual([false, true]);
+  expect(next.publicCards!.every(c => !c.isRevealed)).toBe(true);
+  expect(next.botDueAt).toBeUndefined(); expect(makeChoiceId).toHaveBeenCalledTimes(1);
+  expect(state.messages).toEqual([]);
+});
+
+const deferredIntents: GameAction[] = [
+  { type: "ready", isReady: true }, { type: "start" },
+  { type: "rematch-ready", roundNumber: 1, isReady: true }, { type: "rematch-start", roundNumber: 1 },
+  { type: "request-control" }, { type: "substitute-bot", targetPlayerId: guest, targetControlRevision: 0 },
+  { type: "remove-seat", targetPlayerId: guest, targetControlRevision: 0 }, { type: "join", name: "Host" },
+];
+test.each(deferredIntents)("unapplied $type reports a deferred conflict instead of silently succeeding after timeout", async action => {
+  const state = room();
+  const command = createRoomCommand(host, 31000, { ...reveal, action });
+  const result = await command.transition(state), next = unwrap(result);
+  expect(command.rejection()?.status).toBe(409);
+  expect(result).toMatchObject({ preserveIdleExpiry: true });
+  expect(next.revealChoice).toMatchObject({ playerId: guest, expiresAt: 61000 });
+  expect(next.players.map(p => p.isPlaying)).toEqual([false, true]);
+  expect(next.players[0].isReady).toBe(false);
+  expect(next.players[1].recovery).toEqual(state.players[1].recovery);
+  expect(next.messages).toEqual([]);
+});
+
+test("a chat whose pinned context becomes stale defers 409 without rolling back the timeout", async () => {
+  let now = 2000;
+  const command = createRoomCommand(host, () => now, { kind: "chat", action: { type: "chat", message: "hi" }, makeChoiceId: makeId });
+  await command.transition(room());
+  const latest = room(); latest.players[0].recovery!.controlRevision = 1; latest.revealChoice!.controlRevision = 1;
+  now = 31000;
+  const result = await command.transition(latest);
+  expect(command.rejection()?.status).toBe(409);
+  expect(result).toMatchObject({ preserveIdleExpiry: true });
+  expect(unwrap(result).messages).toEqual([]);
+  expect(unwrap(result).revealChoice).toMatchObject({ playerId: guest, expiresAt: 61000 });
 });
 
 test("the isolated reaction transition bypasses even an overdue timed choice", () => {

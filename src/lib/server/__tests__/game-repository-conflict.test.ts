@@ -251,3 +251,20 @@ test("storage failure wins over a provisional late-reveal rejection", async () =
   })()).rejects.toThrow("Storage unavailable");
   expect(io.exec).toHaveBeenCalledTimes(1);
 });
+
+test.each(["chat", "action"] as const)("accepted due %s writes timeout plus message atomically with ordinary TTL renewal", async kind => {
+  const state = timedRoom(); state.players[1].recovery!.controller = "bot"; state.botDueAt = 1;
+  io.client.get.mockResolvedValue(JSON.stringify(state));
+  const action = { type: "chat" as const, message: "hello" };
+  const options = kind === "chat" ? { kind, action } : { kind, action, context: timedReveal.context };
+  const command = createRoomCommand(host, 31000, options);
+  const next = await new RedisGameRepository().updateGame("room1234", command.transition);
+  expect(command.rejection()).toBeUndefined();
+  expect(next.messages).toEqual([{ playerName: "Host", content: "hello", timestamp: 31000 }]);
+  expect(next.revision).toBe(1);
+  expect(next.revealChoice).toMatchObject({ playerId: guest, expiresAt: 61000, startedByTimeout: true });
+  expect(next.publicCards![0].isRevealed).toBe(false); expect(next.botDueAt).toBeUndefined();
+  expect(io.transaction.set).toHaveBeenCalledTimes(1);
+  expect(io.transaction.set.mock.calls[0][2]).toEqual({ expiration: { type: "EX", value: 3600 } });
+  expect(JSON.parse(io.transaction.set.mock.calls[0][1])).toEqual(next);
+});
