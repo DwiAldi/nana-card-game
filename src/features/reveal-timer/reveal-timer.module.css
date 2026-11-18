@@ -1,4 +1,7 @@
-.settings { min-width: 0; color: var(--nana-text); overflow-wrap: anywhere; }
+.settings {
+  min-width: 0; margin: 0.6rem 0; padding: 0.75rem; border-radius: 0.5rem;
+  background: var(--nana-surface-raised); color: var(--nana-text); overflow-wrap: anywhere;
+}
 .settings label { display: block; font-weight: 700; margin-bottom: 0.4rem; }
 .settings p { margin: 0.4rem 0; font-size: 0.85rem; color: var(--nana-text-muted); }
 .controls { display: flex; flex-wrap: wrap; gap: 0.5rem; }
