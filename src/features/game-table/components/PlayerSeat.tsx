@@ -19,6 +19,8 @@ interface PlayerSeatProps {
   revealPending: boolean;
   onReveal: (minMax: MinMax) => void;
   reactionControls?: ReactNode;
+  countdown?: ReactNode;
+  timerSummary?: ReactNode;
 }
 
 /**
@@ -47,6 +49,8 @@ export function PlayerSeat({
   revealPending,
   onReveal,
   reactionControls,
+  countdown,
+  timerSummary,
 }: PlayerSeatProps) {
   const hand = player.hand.filter((card) => card.id !== "");
   const collected = player.collection.filter((card) => card.id !== "");
@@ -106,6 +110,7 @@ export function PlayerSeat({
           <ReactionBubble player={player} />
           <RecoveryBadge player={player} />
           {player.isPlaying && <p>Active turn</p>}
+          {countdown}
         </div>
         <p className="nana-numeric">
           {setCount} {setCount === 1 ? "set" : "sets"} · {hand.length} in hand
@@ -203,6 +208,7 @@ export function PlayerSeat({
         })}
       </div>
       {reactionControls}
+      {timerSummary}
     </section>
   );
 }

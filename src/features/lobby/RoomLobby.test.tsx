@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { PublicGameState } from "@/types";
 import { RoomLobby } from "./RoomLobby";
+import { RevealTimerSettings } from "@/features/reveal-timer/RevealTimerSettings";
 
 const state: PublicGameState = {
   gameId: "room1234", gameStage: "stage:lobby", gameSubStage: null,
@@ -17,6 +18,13 @@ const state: PublicGameState = {
 };
 
 describe("RoomLobby", () => {
+  it("places the timer slot with setup while preserving Ready/Start and a single roster", () => {
+    const { container } = render(<RoomLobby state={state} onReady={vi.fn()} onStart={vi.fn()} actionPending={false}
+      timerControls={<RevealTimerSettings state={state} pending={false} onSave={vi.fn()} />} />);
+    expect(screen.getByRole("combobox").closest('[aria-label="Game setup"]')).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Start game" })).toBeDefined();
+    expect(container.querySelectorAll("[data-seat]")).toHaveLength(6);
+  });
   it("shows the NANA card back on all three decorative center cards", () => {
     const { container } = render(<RoomLobby state={state} onReady={vi.fn()} onStart={vi.fn()} actionPending={false} />);
     const backs = container.querySelectorAll('img[src="/img/nana/card_back.png"]');

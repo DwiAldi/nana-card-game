@@ -1,0 +1,16 @@
+.settings { min-width: 0; color: var(--nana-text); overflow-wrap: anywhere; }
+.settings label { display: block; font-weight: 700; margin-bottom: 0.4rem; }
+.settings p { margin: 0.4rem 0; font-size: 0.85rem; color: var(--nana-text-muted); }
+.controls { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.controls select, .controls button {
+  min-height: 44px; max-width: 100%; padding: 0.5rem 0.8rem;
+  border: 1px solid var(--nana-border); border-radius: 0.5rem;
+  background: var(--nana-surface-raised); color: var(--nana-text); font: inherit;
+}
+.controls button { background: var(--nana-turn-gold); color: var(--nana-ink); font-weight: 700; }
+.controls :disabled { opacity: 0.6; cursor: not-allowed; }
+.controls :focus-visible { outline: 3px solid var(--nana-focus); outline-offset: 3px; }
+.settings .error { color: var(--nana-status-error); }
+.countdown { display: block; color: var(--nana-turn-gold); font-size: 0.8rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.summary { margin: 0.35rem 0 0; color: var(--nana-text-muted); font-size: 0.8rem; overflow-wrap: anywhere; }
+.srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }

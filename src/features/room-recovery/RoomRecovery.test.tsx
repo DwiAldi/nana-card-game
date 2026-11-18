@@ -5,12 +5,28 @@ import type { PublicGameState } from "@/types";
 import { RoomRecovery, RecoveryClock } from "./RoomRecovery";
 import { RecoveryAnnouncements } from "./RecoveryAnnouncements";
 import { RecoveryBadge } from "./RecoveryBadge";
+import { RevealCountdown } from "@/features/reveal-timer/RevealCountdown";
+import { ReactionBubble } from "@/features/reactions/ReactionBubble";
 
 const room = (): PublicGameState => ({ gameId: "r", gameStage: "stage:game-over", viewerId: "host", timestamp: 1, serverNow: 1000, players: [
   { id: "host", name: "Host", seat: 1, isHost: true, isReady: false, isConnected: true, isWinner: false, isPlaying: false, hand: [], collection: [] },
   { id: "guest", name: "Guest", seat: 2, isHost: false, isReady: false, isConnected: false, graceEndsAt: 1000, isWinner: false, isPlaying: false, hand: [], collection: [] },
 ], publicCards: [], messages: [] });
 afterEach(() => vi.useRealTimers());
+test("reveal/recovery/reaction deadlines share one schedule, expiry and state replacement clean it up", () => {
+  vi.useFakeTimers(); const state = room(); state.gameStage = "stage:in-game"; state.gameSubStage = "sub:playing";
+  state.players[0].isPlaying = true; state.players[1].graceEndsAt = 2500;
+  state.players[0].reaction = { id: "reaction", kind: "nice", expiresAt: 2000 };
+  state.revealTimerSeconds = 30;
+  state.revealChoice = { id: "a".repeat(24), playerId: "host", roundNumber: 1, controlRevision: 0, expiresAt: 4000, startedByTimeout: false };
+  const tree = (s = state) => <RecoveryClock state={s}><RecoveryBadge player={s.players[1]} /><ReactionBubble player={s.players[0]} /><RevealCountdown state={s} playerId="host" /></RecoveryClock>;
+  const view = render(tree()); expect(vi.getTimerCount()).toBe(1);
+  act(() => vi.advanceTimersByTime(1500)); expect(screen.getByText("Disconnected")).toBeDefined(); expect(screen.queryByText("Nice one!")).toBeNull();
+  expect(screen.getByText("2s to reveal")).toBeDefined(); expect(vi.getTimerCount()).toBe(1);
+  view.rerender(tree({ ...state, revealTimerSeconds: 0, revealChoice: undefined }));
+  expect(vi.getTimerCount()).toBe(0); expect(screen.queryByText(/to reveal/)).toBeNull();
+  view.unmount(); expect(vi.getTimerCount()).toBe(0);
+});
 test.each(["reconnect", "host transfer", "controller token"])("poll %s restores focus when it removes a focused confirmation", change => {
   const state = room();
   const tree = () => <RoomRecovery state={{ ...state }} actionPending={false} onAction={vi.fn()} />;

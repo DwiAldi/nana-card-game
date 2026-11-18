@@ -18,10 +18,11 @@ interface RoomLobbyProps {
   actionError?: string;
   children?: ReactNode;
   reactionControls?: ReactNode;
+  timerControls?: ReactNode;
 }
 
 export function RoomLobby({
-  state, onReady, onStart, actionPending, connectionError, actionError, children, reactionControls,
+  state, onReady, onStart, actionPending, connectionError, actionError, children, reactionControls, timerControls,
 }: RoomLobbyProps) {
   const [copyMessage, setCopyMessage] = useState("");
   const viewer = state.players.find((player) => player.id === state.viewerId);
@@ -90,6 +91,7 @@ export function RoomLobby({
             <p>{deal
               ? `${deal.handNumber} cards in each hand, ${deal.publicNumber} face-down at the center. Collected sets stay visible.`
               : "Invite a guest to see the deal."}</p>
+            {timerControls}
           </section>
           <section className={styles.actions} aria-label="Lobby actions">
             <p className={styles.reason} role={connectionError ? undefined : "status"}>

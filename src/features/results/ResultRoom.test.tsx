@@ -5,6 +5,7 @@ import { expect, test, vi } from "vitest";
 import type { PublicGameState } from "@/types";
 import { ResultRoom } from "./ResultRoom";
 import { RecoveryClock } from "@/features/room-recovery/RoomRecovery";
+import { RevealTimerSettings } from "@/features/reveal-timer/RevealTimerSettings";
 
 const state = (): PublicGameState => ({
   gameId: "room1234", gameStage: "stage:game-over", gameSubStage: null, timestamp: 1,
@@ -15,6 +16,21 @@ const state = (): PublicGameState => ({
   ], publicCards: [], messages: [],
 });
 const renderResult = (game = state(), extras = {}) => render(<ChakraProvider value={defaultSystem}><ResultRoom state={game} actionPending={false} onAction={() => undefined} {...extras} /></ChakraProvider>);
+
+test("in-flow timer edit sits beside rematch readiness and confirmed saves retain all winner artwork", () => {
+  const game = state(); game.revealTimerSeconds = 0; game.timerRevision = 0;
+  const tree = (s: PublicGameState) => <ChakraProvider value={defaultSystem}><ResultRoom state={s} actionPending={false} onAction={vi.fn()}
+    timerControls={<RevealTimerSettings state={s} pending={false} onSave={vi.fn()} />} /></ChakraProvider>;
+  const view = render(tree(game)); const images = [...view.container.querySelectorAll("img")];
+  const select = screen.getByRole("combobox", { name: "Time per reveal" });
+  expect(select.closest("section")?.parentElement?.querySelector('button[aria-pressed]')?.textContent).toBe("Ready for rematch");
+  expect(screen.getAllByRole("list")).toHaveLength(1);
+  fireEvent.change(select, { target: { value: "60" } });
+  view.rerender(tree({ ...game, timerRevision: 1, revealTimerSeconds: 60, players: game.players.map(p => ({ ...p, rematchReady: false })) }));
+  view.container.querySelectorAll("img").forEach((image, index) => expect(image).toBe(images[index]));
+  expect((select as HTMLSelectElement).value).toBe("60");
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+});
 
 test("reaction confirmation and local expiry keep all nine winner art nodes and focus; excluded winner has no bubble", () => {
   vi.useFakeTimers();

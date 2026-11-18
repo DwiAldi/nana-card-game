@@ -17,6 +17,7 @@ export default function GameMain({
   actionError,
   children,
   reactionControls,
+  timerControls,
 }: {
   serverState: PublicGameState;
   act: (action: MultiplayerAction, data?: unknown) => void;
@@ -25,6 +26,7 @@ export default function GameMain({
   actionError?: string;
   children?: React.ReactNode;
   reactionControls?: React.ReactNode;
+  timerControls?: React.ReactNode;
 }) {
   const playerId = serverState.viewerId;
   const { toastInfo } = useGameToast();
@@ -101,7 +103,7 @@ export default function GameMain({
         </Button>
       </Flex>}
 
-      {gameOver ? <ResultRoom state={serverState} onAction={act} actionPending={actionPending} connectionError={connectionError} actionError={actionError} reactionControls={reactionControls} /> : <GameTable
+      {gameOver ? <ResultRoom state={serverState} onAction={act} actionPending={actionPending} connectionError={connectionError} actionError={actionError} reactionControls={reactionControls} timerControls={timerControls} /> : <GameTable
         state={serverState}
         actionPending={interactionBlocked}
         onAction={act}

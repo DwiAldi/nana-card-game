@@ -25,7 +25,7 @@ export function RecoveryClock({ state, children, cooldownUntil }: { state: Publi
     setClock(anchor.current);
     // Retry-After is a local monotonic deadline, independent of server clock estimates.
     const deadlines = state.players.flatMap(player => [!player.isConnected ? player.graceEndsAt ?? 0 : 0, player.reaction?.expiresAt ?? 0])
-      .concat(cooldownUntil ? serverNow + Math.max(0, cooldownUntil - origin) : 0);
+      .concat(state.revealChoice?.expiresAt ?? 0, cooldownUntil ? serverNow + Math.max(0, cooldownUntil - origin) : 0);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = (now: number) => {
       const next = Math.min(...deadlines.filter(deadline => Number.isFinite(deadline) && deadline > now));

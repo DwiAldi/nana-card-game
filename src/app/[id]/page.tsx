@@ -20,6 +20,8 @@ import { RecoveryAnnouncements } from "@/features/room-recovery/RecoveryAnnounce
 import { ReactionPicker } from "@/features/reactions/ReactionPicker";
 import { ReactionAnnouncements } from "@/features/reactions/ReactionAnnouncements";
 import type { ReactionKind } from "@/lib/reactions";
+import { RevealTimerSettings } from "@/features/reveal-timer/RevealTimerSettings";
+import { TimerAnnouncements } from "@/features/reveal-timer/TimerAnnouncements";
 
 const GameRoomSession = ({ id }: { id: string }) => {
   const router = useRouter();
@@ -31,6 +33,7 @@ const GameRoomSession = ({ id }: { id: string }) => {
   const [terminalError, setTerminalError] = useState("");
   const [reactionPending, setReactionPending] = useState(false);
   const [reactionError, setReactionError] = useState("");
+  const [timerError, setTimerError] = useState("");
   const [reactionCooldown, setReactionCooldown] = useState<number>();
   const reactionInFlight = useRef(false);
   const cooldownDeadline = useRef(0);
@@ -89,6 +92,7 @@ const GameRoomSession = ({ id }: { id: string }) => {
     setActionPending(true);
     setActionError("");
     setRecoveryError("");
+    if (action === "set-reveal-timer") setTimerError("");
     try {
       const payload = (data ?? {}) as { cardId: string; targetPlayerId: string; minMax: MinMax; isReady: boolean; message: string; seconds: RevealTimerSeconds };
       let next: PublicGameState;
@@ -122,7 +126,8 @@ const GameRoomSession = ({ id }: { id: string }) => {
         setTerminalError(message);
         return;
       }
-      if (["substitute-bot", "remove-seat", "request-control"].includes(action)) setRecoveryError(message);
+      if (action === "set-reveal-timer") setTimerError(message);
+      else if (["substitute-bot", "remove-seat", "request-control"].includes(action)) setRecoveryError(message);
       else if (serverState?.gameStage === "stage:lobby" || serverState?.gameStage === "stage:game-over") setActionError(message);
       else toaster.create({ title: "Action failed", description: message, type: "error",
         duration: 3000, closable: true });
@@ -169,11 +174,13 @@ const GameRoomSession = ({ id }: { id: string }) => {
   }, [id, pollError, terminalError, serverState]);
 
   const recovery = serverState && <RoomRecovery state={serverState} onAction={act} actionPending={actionPending} connectionError={pollError} actionError={recoveryError} />;
+  const timerControls = serverState && <RevealTimerSettings state={serverState} pending={actionPending} error={timerError} connectionError={pollError} onSave={seconds => void act("set-reveal-timer", { seconds })} />;
   const reactionControls = serverState && <ReactionPicker state={serverState} pending={reactionPending} onReaction={sendReaction} connectionError={pollError} error={reactionError} cooldownUntil={reactionCooldown} />;
   const content = (
     <>
       {serverState && !terminalError && <RecoveryAnnouncements state={serverState} connectionError={pollError} />}
       {serverState && !terminalError && <ReactionAnnouncements state={serverState} connectionError={pollError} />}
+      {serverState && !terminalError && <TimerAnnouncements state={serverState} connectionError={pollError} />}
       {terminalError ? (
         <main style={{ minHeight: "100dvh", display: "grid", placeContent: "center", padding: "1rem", textAlign: "center" }}>
           <h1>Room unavailable</h1>
@@ -183,9 +190,9 @@ const GameRoomSession = ({ id }: { id: string }) => {
       ) : serverState?.gameStage === "stage:lobby" ? (
         <RoomLobby state={serverState} onReady={(isReady) => void act("ready", { isReady })}
           onStart={() => void act("start")} actionPending={actionPending}
-          connectionError={pollError} actionError={actionError} reactionControls={reactionControls}>{recovery}</RoomLobby>
+          connectionError={pollError} actionError={actionError} reactionControls={reactionControls} timerControls={timerControls}>{recovery}</RoomLobby>
       ) : serverState ? (
-        <GameMain serverState={serverState} act={act} actionPending={actionPending} connectionError={pollError} actionError={actionError} reactionControls={reactionControls}>{recovery}</GameMain>
+        <GameMain serverState={serverState} act={act} actionPending={actionPending} connectionError={pollError} actionError={actionError} reactionControls={reactionControls} timerControls={timerControls}>{recovery}</GameMain>
       ) : (
         <main style={{ minHeight: "100dvh", display: "grid", placeContent: "center" }} role="status">
           {pollError || "Loading room…"}

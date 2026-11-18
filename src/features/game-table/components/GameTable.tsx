@@ -9,6 +9,9 @@ import { ChallengeRibbon } from "./ChallengeRibbon";
 import styles from "./game-table.module.css";
 import { PlayerSeat, type MinMax } from "./PlayerSeat";
 import { TurnHud } from "./TurnHud";
+import { RevealCountdown } from "@/features/reveal-timer/RevealCountdown";
+import { timerSecondsOf } from "@/lib/reveal-timer";
+import timerStyles from "@/features/reveal-timer/reveal-timer.module.css";
 
 interface GameTableProps {
   state: PublicGameState;
@@ -116,6 +119,7 @@ export function GameTable({ state, actionPending, onAction, reactionControls }: 
             <PlayerSeat
               key={player.id}
               player={player}
+              countdown={<RevealCountdown state={state} playerId={player.id} />}
               position={position}
               isViewer={false}
               canReveal={canReveal}
@@ -164,6 +168,8 @@ export function GameTable({ state, actionPending, onAction, reactionControls }: 
           {viewerSeat ? (
             <PlayerSeat
               player={viewerSeat.player}
+              countdown={<RevealCountdown state={state} playerId={viewerSeat.player.id} />}
+              timerSummary={<p className={timerStyles.summary}>Time per reveal · {timerSecondsOf(state) === 0 ? "Off" : `${timerSecondsOf(state)} seconds`}</p>}
               position={viewerSeat.position}
               isViewer
               canReveal={canReveal}

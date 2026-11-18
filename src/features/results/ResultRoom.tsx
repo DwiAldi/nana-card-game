@@ -18,9 +18,10 @@ interface ResultRoomProps {
   connectionError?: string;
   actionError?: string;
   reactionControls?: ReactNode;
+  timerControls?: ReactNode;
 }
 
-export function ResultRoom({ state, actionPending, onAction, connectionError, actionError, reactionControls }: ResultRoomProps) {
+export function ResultRoom({ state, actionPending, onAction, connectionError, actionError, reactionControls, timerControls }: ResultRoomProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<HTMLButtonElement | null>(null);
   const { winner, reason, groups, players, viewer, readyCount, blocker, participants } = resultView(state);
@@ -77,6 +78,7 @@ export function ResultRoom({ state, actionPending, onAction, connectionError, ac
             ))}
           </ol>
           <div className={styles.actions}>
+            {timerControls}
             <div className={styles.buttons}>
               {viewer && <button type="button" className={!viewer.rematchReady ? styles.primary : undefined} aria-pressed={viewer.rematchReady === true} disabled={disabled} onClick={event => { returnFocus.current = event.currentTarget; onAction("rematch-ready", { roundNumber, isReady: !viewer.rematchReady }); }}>{viewer.rematchReady ? "Not ready" : "Ready for rematch"}</button>}
               {viewer?.isHost && <button type="button" className={!blocker ? styles.primary : undefined} disabled={disabled || Boolean(blocker)} onClick={event => { returnFocus.current = event.currentTarget; onAction("rematch-start", { roundNumber }); }}>Start rematch</button>}

@@ -17,6 +17,28 @@ import { RecoveryClock } from "@/features/room-recovery/RoomRecovery";
 const renderCard = (card: ReactNode) =>
   render(<ChakraProvider value={defaultSystem}>{card}</ChakraProvider>);
 
+test.each([2, 3, 4, 5, 6])("%s seats: countdown stays by active identity, ticks and config snapshots retain artwork and controls", count => {
+  vi.useFakeTimers();
+  try {
+    const player: PublicPlayer = { id: "me", name: "Long active player name that wraps", seat: 1, isHost: true, isConnected: true, isReady: false, isWinner: false, isPlaying: true, hand: [{ id: "own", number: 7, isRevealed: false }], collection: [] };
+    const state: PublicGameState = { gameId: "r", viewerId: "me", gameStage: "stage:in-game", gameSubStage: "sub:playing", timestamp: 1, serverNow: 1000, revealTimerSeconds: 30, timerRevision: 1,
+      revealChoice: { id: "a".repeat(24), playerId: "me", roundNumber: 1, controlRevision: 0, expiresAt: 3000, startedByTimeout: false },
+      players: [player, ...Array.from({ length: count - 1 }, (_, i) => ({ ...player, id: `guest-${i}`, name: `Guest ${i}`, seat: i + 2, isPlaying: false, isHost: false, hand: [] }))], publicCards: [{ id: "public", isRevealed: false }], messages: [] };
+    const onAction = vi.fn();
+    const tree = (s = state) => <ChakraProvider value={defaultSystem}><RecoveryClock state={s}><GameTable state={s} actionPending={false} onAction={onAction} reactionControls={<button>React</button>} /></RecoveryClock></ChakraProvider>;
+    const view = render(tree()); const images = [...view.container.querySelectorAll("img")];
+    expect(screen.getByText("2s to reveal").closest("header")?.querySelector("h2")?.textContent).toContain(player.name);
+    expect(screen.getByText("Time per reveal · 30 seconds").closest("[data-viewer]")).not.toBeNull();
+    const react = screen.getByRole("button", { name: "React" }); react.focus();
+    act(() => vi.advanceTimersByTime(2000));
+    expect(screen.getByText("Time up · updating…")).toBeDefined(); expect(onAction).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(react); expect(screen.getByText("Active turn")).toBeDefined();
+    view.rerender(tree({ ...state, revision: 2 }));
+    view.container.querySelectorAll("img").forEach((image, index) => expect(image).toBe(images[index]));
+    view.unmount(); expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
 test("viewer social controls live beside the hand and sending/expiry preserve all card nodes", () => {
   vi.useFakeTimers();
   try {

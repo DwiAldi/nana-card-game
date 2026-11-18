@@ -15,9 +15,9 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/client-api", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/client-api")>(),
-  gameApi: { react: vi.fn(), poll: vi.fn(), ready: vi.fn(), start: vi.fn(), rematchReady: vi.fn(), startRematch: vi.fn(), revealPublic: vi.fn(), revealPlayer: vi.fn(), substituteBot: vi.fn(), removeSeat: vi.fn(), requestControl: vi.fn(), chat: vi.fn() },
+  gameApi: { setRevealTimer: vi.fn(), react: vi.fn(), poll: vi.fn(), ready: vi.fn(), start: vi.fn(), rematchReady: vi.fn(), startRematch: vi.fn(), revealPublic: vi.fn(), revealPlayer: vi.fn(), substituteBot: vi.fn(), removeSeat: vi.fn(), requestControl: vi.fn(), chat: vi.fn() },
 }));
-vi.mock("@/components/GameMain", () => ({ default: ({ serverState, act, actionError, actionPending, children, reactionControls }: { serverState: PublicGameState; act: (action: MultiplayerAction, data?: unknown) => void; actionError?: string; actionPending: boolean; children?: React.ReactNode; reactionControls?: React.ReactNode }) => <div>Game table rendered<button disabled={actionPending} onClick={() => act("rematch-ready", { roundNumber: 999, controlRevision: 999, isReady: true })}>Test rematch vote</button><button disabled={actionPending} onClick={() => act("rematch-start", { roundNumber: serverState.roundNumber })}>Test rematch start</button>{(["start", "ready", "reveal-public", "reveal-player", "substitute-bot", "remove-seat", "request-control", "chat"] as MultiplayerAction[]).map(action => <button key={action} disabled={actionPending} onClick={() => act(action, { cardId: "card", targetPlayerId: "target", targetControlRevision: 999, roundNumber: 999, controlRevision: 999, isReady: true, message: "hello", minMax: "min" })}>{action}</button>)}{actionError && <p role="alert">{actionError}</p>}{reactionControls}{children}</div> }));
+vi.mock("@/components/GameMain", () => ({ default: ({ serverState, act, actionError, actionPending, children, reactionControls, timerControls }: { serverState: PublicGameState; act: (action: MultiplayerAction, data?: unknown) => void; actionError?: string; actionPending: boolean; children?: React.ReactNode; reactionControls?: React.ReactNode; timerControls?: React.ReactNode }) => <div>Game table rendered<button disabled={actionPending} onClick={() => act("rematch-ready", { roundNumber: 999, controlRevision: 999, isReady: true })}>Test rematch vote</button><button disabled={actionPending} onClick={() => act("rematch-start", { roundNumber: serverState.roundNumber })}>Test rematch start</button>{(["start", "ready", "reveal-public", "reveal-player", "substitute-bot", "remove-seat", "request-control", "chat"] as MultiplayerAction[]).map(action => <button key={action} disabled={actionPending} onClick={() => act(action, { cardId: "card", targetPlayerId: "target", targetControlRevision: 999, roundNumber: 999, controlRevision: 999, isReady: true, message: "hello", minMax: "min" })}>{action}</button>)}{actionError && <p role="alert">{actionError}</p>}{serverState.gameStage === "stage:game-over" && timerControls}{reactionControls}{children}</div> }));
 vi.mock("@/components/GameRuleButton", () => ({ default: () => null }));
 vi.mock("@/components/FullScreenButton", () => ({ default: () => null }));
 vi.mock("@/components/VolumeButton", () => ({ default: () => null }));
@@ -32,6 +32,102 @@ const lobby: PublicGameState = {
 
 describe("room stage presentation", () => {
   beforeEach(() => { vi.resetAllMocks(); vi.mocked(gameApi.poll).mockResolvedValue(lobby); });
+
+  it("places exactly one native time-per-reveal selector in lobby setup", async () => {
+    render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    const select = await screen.findByRole("combobox", { name: "Time per reveal" });
+    expect(select.closest('[aria-label="Game setup"]')).not.toBeNull();
+    expect(screen.getAllByRole("combobox")).toHaveLength(1);
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("timer failure is adjacent, preserves confirmed readiness and draft, and reaction lane stays independent", async () => {
+    const state = { ...lobby, revision: 1, timerRevision: 3, roundNumber: 2, players: [{ ...lobby.players[0], isReady: true,
+      recovery: { controller: "human" as const, controlRevision: 7, excluded: false, returnRequested: false } }] };
+    let rejectSave!: (error: Error) => void;
+    let resolveReaction!: (state: PublicGameState) => void;
+    vi.mocked(gameApi.poll).mockResolvedValue(state);
+    vi.mocked(gameApi.setRevealTimer).mockReturnValue(new Promise((_, reject) => { rejectSave = reject; }));
+    vi.mocked(gameApi.react).mockReturnValue(new Promise(resolve => { resolveReaction = resolve; }));
+    render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    const select = await screen.findByRole("combobox", { name: "Time per reveal" });
+    fireEvent.change(select, { target: { value: "30" } }); fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(gameApi.setRevealTimer).toHaveBeenCalledWith("room1234", 30, { roundNumber: 2, controlRevision: 7, timerRevision: 3 });
+    expect((select as HTMLSelectElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "React" })); fireEvent.click(screen.getByRole("button", { name: "Haha" }));
+    expect(gameApi.react).toHaveBeenCalledTimes(1);
+    await act(async () => rejectSave(new Error("Timer save failed")));
+    expect(screen.getByRole("alert").closest('[aria-label="Time per reveal settings"]')).not.toBeNull();
+    expect((select as HTMLSelectElement).value).toBe("30"); expect(state.players[0].isReady).toBe(true);
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => resolveReaction({ ...state, revision: 2 }));
+    expect(screen.getByText("Timer save failed")).toBeDefined();
+  });
+
+  it("held social response cannot roll back a confirmed timer save or its readiness reset", async () => {
+    const guest = { ...lobby.players[0], id: "guest", seat: 2, isHost: false, name: "Maya", isReady: true };
+    const state = { ...lobby, revision: 1, timerRevision: 0, players: [...lobby.players, guest] };
+    let resolveReaction!: (state: PublicGameState) => void;
+    vi.mocked(gameApi.poll).mockResolvedValue(state);
+    vi.mocked(gameApi.react).mockReturnValue(new Promise(resolve => { resolveReaction = resolve; }));
+    const saved = { ...state, revision: 3, timerRevision: 1, revealTimerSeconds: 60 as const,
+      players: state.players.map(player => ({ ...player, isReady: false })) };
+    vi.mocked(gameApi.setRevealTimer).mockResolvedValue(saved);
+    render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "React" })); fireEvent.click(screen.getByRole("button", { name: "Haha" }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "60" } }); fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true));
+    expect(screen.getByText("Waiting for Maya to ready up.")).toBeDefined();
+    await act(async () => resolveReaction({ ...state, revision: 2 }));
+    expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("60");
+    expect(screen.getByText("Waiting for Maya to ready up.")).toBeDefined();
+  });
+
+  it("late timer response cannot undo a newer timer configuration", async () => {
+    const state = { ...lobby, revision: 1, timerRevision: 0 };
+    let resolveSave!: (state: PublicGameState) => void;
+    vi.mocked(gameApi.poll).mockResolvedValue(state);
+    vi.mocked(gameApi.setRevealTimer).mockReturnValue(new Promise(resolve => { resolveSave = resolve; }));
+    vi.mocked(gameApi.react).mockResolvedValue({ ...state, revision: 4, timerRevision: 2, revealTimerSeconds: 90 });
+    render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    const select = await screen.findByRole("combobox");
+    fireEvent.change(select, { target: { value: "30" } }); fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "React" })); fireEvent.click(screen.getByRole("button", { name: "Haha" }));
+    await waitFor(() => expect((select as HTMLSelectElement).value).toBe("90"));
+    await act(async () => resolveSave({ ...state, revision: 3, timerRevision: 1, revealTimerSeconds: 30 }));
+    expect((select as HTMLSelectElement).value).toBe("90");
+  });
+
+  it("results timer save binds displayed tokens and cannot undo a newer rematch", async () => {
+    const state: PublicGameState = { ...lobby, gameStage: "stage:game-over", roundNumber: 3, revision: 5, timerRevision: 2, revealTimerSeconds: 30 };
+    let resolveSave!: (state: PublicGameState) => void;
+    vi.mocked(gameApi.poll).mockResolvedValue(state);
+    vi.mocked(gameApi.setRevealTimer).mockReturnValue(new Promise(resolve => { resolveSave = resolve; }));
+    vi.mocked(gameApi.react).mockResolvedValue({ ...state, gameStage: "stage:in-game", roundNumber: 4, revision: 7 });
+    vi.mocked(gameApi.revealPublic).mockResolvedValue({ ...state, gameStage: "stage:in-game", roundNumber: 4, revision: 8 });
+    render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    const select = await screen.findByRole("combobox");
+    fireEvent.change(select, { target: { value: "90" } }); fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(gameApi.setRevealTimer).toHaveBeenCalledWith("room1234", 90, { roundNumber: 3, controlRevision: 0, timerRevision: 2 });
+    fireEvent.click(screen.getByRole("button", { name: "React" })); fireEvent.click(screen.getByRole("button", { name: "Haha" }));
+    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+    await act(async () => resolveSave({ ...state, revision: 6, timerRevision: 3, revealTimerSeconds: 90 }));
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Game controls" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "reveal-public" }));
+    expect(gameApi.revealPublic).toHaveBeenCalledWith("room1234", "card", { roundNumber: 4, controlRevision: 0, timerRevision: 2 });
+  });
+
+  it("offline lobby retains the draft and disables Save without claiming a readiness change", async () => {
+    vi.mocked(gameApi.poll).mockResolvedValueOnce(lobby).mockRejectedValue(new Error("Offline"));
+    render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
+    const select = await screen.findByRole("combobox");
+    fireEvent.change(select, { target: { value: "60" } });
+    await screen.findAllByText("Connection interrupted. Retrying room updates…", {}, { timeout: 2500 });
+    expect((select as HTMLSelectElement).value).toBe("60");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(gameApi.setRevealTimer).not.toHaveBeenCalled();
+  });
 
   it("dispatches a visibly enabled reaction after faster snapshots lower the raw estimate and an older game callback returns last", async () => {
     vi.useFakeTimers();
@@ -185,7 +281,7 @@ describe("room stage presentation", () => {
     const error = await screen.findByText("Maya reconnected.");
     expect(error.closest("details")).not.toBeNull();
     expect(container.querySelectorAll("details")).toHaveLength(1);
-    expect(container.querySelectorAll('[aria-live="polite"]')).toHaveLength(2);
+    expect(container.querySelectorAll('[aria-live="polite"]')).toHaveLength(3);
     expect(screen.getByText("Game table rendered")).toBeDefined();
   });
 
