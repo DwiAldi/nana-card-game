@@ -96,8 +96,8 @@ async function settlingResultRoom(): Promise<string> {
   const created = await repository.createGame({ hostPlayerId: HOST_ID, hostName: "Host" });
   const id = created.gameId;
   await repository.updateGame(id, state => applyGameAction(state, { type: "join", name: "Guest" }, GUEST_ID, T0));
-  await repository.updateGame(id, state => applyGameAction(state, { type: "ready", isReady: true }, GUEST_ID, T0));
-  await repository.updateGame(id, state => applyGameAction(state, { type: "start" }, HOST_ID, T0, deterministicDeps));
+  await repository.updateGame(id, state => applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, GUEST_ID, T0));
+  await repository.updateGame(id, state => applyGameAction(state, { type: "start", timerRevision: 0 }, HOST_ID, T0, deterministicDeps));
   await repository.updateGame(id, state => {
     state.players[0].collection = state.players[0].hand.slice(0, 6).map((card, i) => ({ ...card, number: i < 3 ? 1 : 4, isRevealed: true }));
     state.players[0].hand = state.players[0].hand.slice(6);
@@ -156,8 +156,8 @@ describeWithRedis("redis game repository", () => {
     const reloaded = await repository.pollGame(id, GUEST_ID, T0 + 3000);
     expect(reloaded?.players[0].wins).toBe(1);
     const oldIds = new Set(reloaded!.players.flatMap(player => [...player.hand, ...player.collection]).concat(reloaded!.publicCards!).map(card => card.id));
-    await Promise.all([HOST_ID, GUEST_ID].map(playerId => repository.updateGame(id, state => applyGameAction(state, { type: "rematch-ready", roundNumber: 1, isReady: true }, playerId, T0 + 3000))));
-    const starts = await Promise.allSettled([1, 2].map(() => repository.updateGame(id, state => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST_ID, T0 + 3000))));
+    await Promise.all([HOST_ID, GUEST_ID].map(playerId => repository.updateGame(id, state => applyGameAction(state, { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady: true }, playerId, T0 + 3000))));
+    const starts = await Promise.allSettled([1, 2].map(() => repository.updateGame(id, state => applyGameAction(state, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, HOST_ID, T0 + 3000))));
     expect(starts.filter(result => result.status === "fulfilled")).toHaveLength(1);
     expect(starts.filter(result => result.status === "rejected")).toHaveLength(1);
     const next = await repository.readGame(id);
@@ -169,24 +169,24 @@ describeWithRedis("redis game repository", () => {
     expect(next?.players.map(player => player.id)).toEqual([HOST_ID, GUEST_ID]);
     expect(toPublicState(next!, GUEST_ID).players[0].hand.every(card => card.number === undefined)).toBe(true);
     expect(next).not.toHaveProperty("history");
-    await expect(repository.updateGame(id, state => applyGameAction(state, { type: "rematch-ready", roundNumber: 1, isReady: true }, GUEST_ID, T0 + 3001))).rejects.toThrow(ConflictError);
+    await expect(repository.updateGame(id, state => applyGameAction(state, { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady: true }, GUEST_ID, T0 + 3001))).rejects.toThrow(ConflictError);
   });
 
   it("a committed unready vote prevents an in-flight rematch from dealing on retry", async () => {
     const id = await settlingResultRoom();
     await repository.pollGame(id, HOST_ID, T0 + SETTLE_DELAY_MS + 1);
-    for (const playerId of [HOST_ID, GUEST_ID]) await repository.updateGame(id, state => applyGameAction(state, { type: "rematch-ready", roundNumber: 1, isReady: true }, playerId, T0 + 3000));
+    for (const playerId of [HOST_ID, GUEST_ID]) await repository.updateGame(id, state => applyGameAction(state, { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady: true }, playerId, T0 + 3000));
     let release!: () => void, captured!: () => void;
     const barrier = new Promise<void>(resolve => { release = resolve; });
     const ready = new Promise<void>(resolve => { captured = resolve; });
     const pending = repository.updateGame(id, async state => {
-      const candidate = applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST_ID, T0 + 3000);
+      const candidate = applyGameAction(state, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, HOST_ID, T0 + 3000);
       captured(); await barrier; return candidate;
     });
     const rejected = expect(pending).rejects.toThrow(ConflictError);
     await ready;
     try {
-      await repository.updateGame(id, state => applyGameAction(state, { type: "rematch-ready", roundNumber: 1, isReady: false }, GUEST_ID, T0 + 3000));
+      await repository.updateGame(id, state => applyGameAction(state, { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady: false }, GUEST_ID, T0 + 3000));
     } finally { release(); }
     await rejected;
     const state = await repository.readGame(id);
@@ -466,10 +466,10 @@ describeWithRedis("redis game repository", () => {
       ),
     );
     await repository.updateGame(roomId, (state) =>
-      applyGameAction(state, { type: "ready", isReady: true }, GUEST_ID, T0, deterministicDeps),
+      applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, GUEST_ID, T0, deterministicDeps),
     );
     await repository.updateGame(roomId, (state) =>
-      applyGameAction(state, { type: "start" }, HOST_ID, T0, deterministicDeps),
+      applyGameAction(state, { type: "start", timerRevision: 0 }, HOST_ID, T0, deterministicDeps),
     );
 
     // The host reveals the lowest card of their own hand (a 1).
@@ -550,8 +550,8 @@ describeWithRedis("redis game repository", () => {
     const created = await repository.createGame({ hostPlayerId: HOST_ID, hostName: "Host" });
     const roomId = created.gameId;
     await repository.updateGame(roomId, state => applyGameAction(state, { type: "join", name: "Guest" }, GUEST_ID, T0));
-    await repository.updateGame(roomId, state => applyGameAction(state, { type: "ready", isReady: true }, GUEST_ID, T0));
-    const started = await repository.updateGame(roomId, state => applyGameAction(state, { type: "start" }, HOST_ID, T0, deterministicDeps));
+    await repository.updateGame(roomId, state => applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, GUEST_ID, T0));
+    const started = await repository.updateGame(roomId, state => applyGameAction(state, { type: "start", timerRevision: 0 }, HOST_ID, T0, deterministicDeps));
     const selectedCardId = started.players[0].hand[0].id;
     let release!: () => void;
     let captured!: () => void;
@@ -584,7 +584,7 @@ describeWithRedis("redis game repository", () => {
 
     await expect(
       repository.updateGame(roomId, (state) =>
-        applyGameAction(state, { type: "start" }, HOST_ID, T0),
+        applyGameAction(state, { type: "start", timerRevision: 0 }, HOST_ID, T0),
       ),
     ).rejects.toThrow();
 

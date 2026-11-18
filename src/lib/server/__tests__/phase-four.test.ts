@@ -15,8 +15,8 @@ const triplet = (number: number) => Array.from({ length: 3 }, () => card(number,
 const settling = (previous: number[] = [], last = 7) => {
   let state = createGameState("phasefour1", HOST, "Host", NOW);
   state = applyGameAction(state, { type: "join", name: "Guest" }, GUEST, NOW);
-  state = applyGameAction(state, { type: "ready", isReady: true }, GUEST, NOW);
-  state = applyGameAction(state, { type: "start" }, HOST, NOW, deps);
+  state = applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, GUEST, NOW);
+  state = applyGameAction(state, { type: "start", timerRevision: 0 }, HOST, NOW, deps);
   state.players[0].wins = 2;
   state.players[0].collection = previous.flatMap(triplet);
   state.players[0].hand = [card(10)];
@@ -26,7 +26,7 @@ const settling = (previous: number[] = [], last = 7) => {
   return state;
 };
 const finish = (previous: number[] = [], last = 7) => settleIfOverdue(settling(previous, last), GUEST, NOW + SETTLE_DELAY_MS + 1);
-const vote = (state: ReturnType<typeof finish>, id: string, isReady = true) => applyGameAction(state, { type: "rematch-ready", roundNumber: 1, isReady }, id, NOW + 3000, deps);
+const vote = (state: ReturnType<typeof finish>, id: string, isReady = true) => applyGameAction(state, { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady }, id, NOW + 3000, deps);
 
 describe("round results", () => {
   test("winning explanations preserve the existing rule decisions", () => {
@@ -108,16 +108,16 @@ describe("round results", () => {
 describe("rematch consent", () => {
   test("bots auto-ready but the connected human host must explicitly consent", () => {
     let state = finish(); state.players[1].recovery!.controller = "bot"; state.players[1].lastSeenAt = 0;
-    expect(() => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, deps)).toThrow(/ready/);
+    expect(() => applyGameAction(state, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, HOST, NOW + 3000, deps)).toThrow(/ready/);
     state = vote(state, HOST);
-    const next = applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, deps);
+    const next = applyGameAction(state, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, HOST, NOW + 3000, deps);
     expect(next.roundNumber).toBe(2); expect(next.players[1].recovery!.controller).toBe("bot");
   });
   test("pending returns resolve before readiness gates and clear their previous vote", () => {
     const state = vote(vote(finish(), HOST), GUEST);
     state.players[1].recovery = { controller: "bot", controlRevision: 4, returnRequested: true, excluded: false };
     const before = structuredClone(state);
-    expect(() => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, deps)).toThrow(/ready/);
+    expect(() => applyGameAction(state, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, HOST, NOW + 3000, deps)).toThrow(/ready/);
     expect(state).toEqual(before);
   });
   test.each([1, 2, 6])("fresh deal supports exactly %i participating seats after exclusions", count => {
@@ -130,7 +130,7 @@ describe("rematch consent", () => {
     for (let seat = 3; seat < (count === 6 ? 7 : count + 2); seat++) state.players.push({ ...structuredClone(state.players[0]), id: `player-${seat}`, seat, isHost: false, isWinner: false, recovery: { controller: "bot", controlRevision: 0, excluded: false, returnRequested: false }, rematchReady: false });
     const before = structuredClone(state); let generated = 0;
     const counted = { ...deps, generateCardId: () => { generated++; return card(1).id; } };
-    const start = () => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, counted);
+    const start = () => applyGameAction(state, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, HOST, NOW + 3000, counted);
     if (count === 1) { expect(start).toThrow(/two|2/); expect(generated).toBe(0); }
     else {
       const next = start();
@@ -138,7 +138,7 @@ describe("rematch consent", () => {
       expect(next.players[0].wins).toBe(state.players[0].wins); expect(next.messages).toEqual(state.messages);
       expect(next.roundResult).toBeUndefined(); expect(next.roundNumber).toBe(2);
       expect(generated).toBe(next.players.flatMap(p => p.hand).length + next.publicCards!.length);
-      expect(() => applyGameAction(next, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, counted)).toThrow();
+      expect(() => applyGameAction(next, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, HOST, NOW + 3000, counted)).toThrow();
       expect(generated).toBe(next.players.flatMap(p => p.hand).length + next.publicCards!.length);
       expect(next).not.toHaveProperty("history");
     }
@@ -148,13 +148,13 @@ describe("rematch consent", () => {
     let state = finish([1, 4], 9);
     state.messages = [{ playerName: "Guest", content: "Again?", timestamp: NOW }];
     const oldIds = new Set([...state.players.flatMap(player => [...player.hand, ...player.collection]), ...state.publicCards!].map(card => card.id));
-    expect(() => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, deps)).toThrow();
+    expect(() => applyGameAction(state, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, HOST, NOW + 3000, deps)).toThrow();
     state = vote(state, HOST);
     expect(state.players[0].rematchReady).toBe(true);
     expect(state.players[1].rematchReady).toBe(false);
     state = vote(state, GUEST);
-    expect(() => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, GUEST, NOW + 3000, deps)).toThrow();
-    const next = applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, deps);
+    expect(() => applyGameAction(state, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, GUEST, NOW + 3000, deps)).toThrow();
+    const next = applyGameAction(state, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, HOST, NOW + 3000, deps);
     expect(next.gameId).toBe(state.gameId);
     expect(next.roundNumber).toBe(2);
     expect(next.gameStage).toBe("stage:in-game");
@@ -173,23 +173,23 @@ describe("rematch consent", () => {
     let state = vote(vote(finish(), HOST), GUEST);
     state = vote(state, GUEST, false);
     const before = JSON.stringify(state);
-    expect(() => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 3000, deps)).toThrow();
+    expect(() => applyGameAction(state, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, HOST, NOW + 3000, deps)).toThrow();
     expect(JSON.stringify(state)).toBe(before);
     state = vote(state, GUEST);
     state.players[1].lastSeenAt = 0;
     state.players[0].lastSeenAt = NOW + 30000;
-    expect(() => applyGameAction(state, { type: "rematch-start", roundNumber: 1 }, HOST, NOW + 30000, deps)).toThrow(/disconnected/);
-    expect(() => applyGameAction(state, { type: "rematch-ready", roundNumber: 2, isReady: true }, HOST, NOW + 3000)).toThrow();
-    expect(() => applyGameAction(state, { type: "rematch-ready", roundNumber: 1, isReady: true }, "ff".repeat(16), NOW + 3000)).toThrow();
+    expect(() => applyGameAction(state, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, HOST, NOW + 30000, deps)).toThrow(/disconnected/);
+    expect(() => applyGameAction(state, { type: "rematch-ready", timerRevision: 0, roundNumber: 2, isReady: true }, HOST, NOW + 3000)).toThrow();
+    expect(() => applyGameAction(state, { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady: true }, "ff".repeat(16), NOW + 3000)).toThrow();
     const playing = settling();
-    expect(() => applyGameAction(playing, { type: "rematch-ready", roundNumber: 1, isReady: true }, HOST, NOW)).toThrow();
-    expect(() => applyGameAction(playing, { type: "rematch-start", roundNumber: 1 }, HOST, NOW)).toThrow();
+    expect(() => applyGameAction(playing, { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady: true }, HOST, NOW)).toThrow();
+    expect(() => applyGameAction(playing, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }, HOST, NOW)).toThrow();
   });
 
   test("strict input permits only current-round rematch intent, never client scores", () => {
-    expect(parseActionInput({ action: "rematch-ready", roomId: "phasefour1", roundNumber: 1, controlRevision: 0, isReady: true })).toEqual({ action: "rematch-ready", roomId: "phasefour1", roundNumber: 1, controlRevision: 0, isReady: true });
-    expect(parseActionInput({ action: "rematch-start", roomId: "phasefour1", roundNumber: 1, controlRevision: 0 })).toEqual({ action: "rematch-start", roomId: "phasefour1", roundNumber: 1, controlRevision: 0 });
-    for (const roundNumber of [0, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1]) expect(() => parseActionInput({ action: "rematch-start", roomId: "phasefour1", roundNumber, controlRevision: 0 })).toThrow();
-    expect(() => parseActionInput({ action: "rematch-ready", roomId: "phasefour1", roundNumber: 1, controlRevision: 0, isReady: true, wins: 99 })).toThrow();
+    expect(parseActionInput({ action: "rematch-ready", roomId: "phasefour1", roundNumber: 1, controlRevision: 0, timerRevision: 0, isReady: true })).toEqual({ action: "rematch-ready", roomId: "phasefour1", roundNumber: 1, controlRevision: 0, timerRevision: 0, isReady: true });
+    expect(parseActionInput({ action: "rematch-start", roomId: "phasefour1", roundNumber: 1, controlRevision: 0, timerRevision: 0 })).toEqual({ action: "rematch-start", roomId: "phasefour1", roundNumber: 1, controlRevision: 0, timerRevision: 0 });
+    for (const roundNumber of [0, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1]) expect(() => parseActionInput({ action: "rematch-start", roomId: "phasefour1", roundNumber, controlRevision: 0, timerRevision: 0 })).toThrow();
+    expect(() => parseActionInput({ action: "rematch-ready", roomId: "phasefour1", roundNumber: 1, controlRevision: 0, timerRevision: 0, isReady: true, wins: 99 })).toThrow();
   });
 });

@@ -2,6 +2,7 @@ import type { MinMax } from "@/lib/game-helper";
 import type { ControlPrecondition } from "@/lib/room-recovery";
 import { isReactionKind, type ReactionKind } from "@/lib/reactions";
 import { BadRequestError } from "./errors";
+import { isRevealTimerSeconds, type RevealTimerSeconds, type TimerConfigPrecondition } from "@/lib/reveal-timer";
 
 /**
  * Action input validation.
@@ -27,19 +28,21 @@ export type ActionRequest =
   | { action: "host"; name: string }
   | { action: "join"; roomId: string; name: string }
   | (ControlPrecondition & { action: "react"; roomId: string; kind: ReactionKind })
-  | (ControlPrecondition & ({ action: "start"; roomId: string }
+  | (ControlPrecondition & TimerConfigPrecondition & ({ action: "set-reveal-timer"; roomId: string; seconds: RevealTimerSeconds }
+  | { action: "start"; roomId: string }
   | { action: "ready"; roomId: string; isReady: boolean }
   | { action: "rematch-ready"; roomId: string; isReady: boolean }
   | { action: "rematch-start"; roomId: string }
-  | { action: "request-control"; roomId: string }
-  | { action: "substitute-bot" | "remove-seat"; roomId: string; targetPlayerId: string; targetControlRevision: number }
-  | { action: "reveal-public"; roomId: string; cardId: string }
+  | { action: "reveal-public"; roomId: string; cardId: string; choiceId?: string }
   | {
       action: "reveal-player";
       roomId: string;
       targetPlayerId: string;
       minMax: MinMax;
+      choiceId?: string;
     }))
+  | (ControlPrecondition & ({ action: "request-control"; roomId: string }
+  | { action: "substitute-bot" | "remove-seat"; roomId: string; targetPlayerId: string; targetControlRevision: number }))
   | { action: "chat"; roomId: string; message: string };
 
 /**
@@ -144,11 +147,20 @@ export function validateMinMax(value: unknown): MinMax {
 export function parseActionInput(body: unknown): ActionRequest {
   const input = requireObject(body);
   const action = requireString(input.action);
-  const controlActions = ["react", "start", "ready", "rematch-ready", "rematch-start", "reveal-public", "reveal-player", "substitute-bot", "request-control", "remove-seat"];
+  const controlActions = ["set-reveal-timer", "react", "start", "ready", "rematch-ready", "rematch-start", "reveal-public", "reveal-player", "substitute-bot", "request-control", "remove-seat"];
   const context = controlActions.includes(action) ? validateControl(input) : undefined;
-  const fields = (names: string[]) => requireFields(input, context ? [...names, "roundNumber", "controlRevision"] : names);
+  const timed = ["set-reveal-timer", "start", "ready", "rematch-ready", "rematch-start", "reveal-public", "reveal-player"].includes(action);
+  const timer = timed ? validateTimer(input) : undefined;
+  const choice = (action === "reveal-public" || action === "reveal-player") && Object.hasOwn(input, "choiceId")
+    ? { choiceId: validateCardId(input.choiceId) } : {};
+  const fields = (names: string[]) => requireFields(input, [...names, ...(context ? ["roundNumber", "controlRevision"] : []), ...(timed ? ["timerRevision"] : []), ...("choiceId" in choice ? ["choiceId"] : [])]);
 
   switch (action) {
+    case "set-reveal-timer": {
+      fields(["action", "roomId", "seconds"]);
+      if (!isRevealTimerSeconds(input.seconds)) throw new BadRequestError("Invalid reveal timer duration");
+      return { action, roomId: validateRoomId(input.roomId), seconds: input.seconds, ...context!, ...timer! };
+    }
     case "react": {
       fields(["action", "roomId", "kind"]);
       if (!Object.prototype.hasOwnProperty.call(input, "kind") || !isReactionKind(input.kind)) {
@@ -170,17 +182,17 @@ export function parseActionInput(body: unknown): ActionRequest {
     }
     case "start": {
       fields(["action", "roomId"]);
-      return { action, roomId: validateRoomId(input.roomId), ...context! };
+      return { action, roomId: validateRoomId(input.roomId), ...context!, ...timer! };
     }
     case "ready": {
       fields(["action", "roomId", "isReady"]);
       if (typeof input.isReady !== "boolean") throw new BadRequestError("Invalid ready state");
-      return { action, roomId: validateRoomId(input.roomId), isReady: input.isReady, ...context! };
+      return { action, roomId: validateRoomId(input.roomId), isReady: input.isReady, ...context!, ...timer! };
     }
     case "rematch-ready":
     case "rematch-start": {
       fields(action === "rematch-ready" ? ["action", "roomId", "isReady"] : ["action", "roomId"]);
-      const base = { roomId: validateRoomId(input.roomId), ...context! };
+      const base = { roomId: validateRoomId(input.roomId), ...context!, ...timer! };
       if (action === "rematch-ready") {
         if (typeof input.isReady !== "boolean") throw new BadRequestError("Invalid ready state");
         return { action, ...base, isReady: input.isReady };
@@ -194,6 +206,7 @@ export function parseActionInput(body: unknown): ActionRequest {
         roomId: validateRoomId(input.roomId),
         cardId: validateCardId(input.cardId),
         ...context!,
+        ...timer!, ...choice,
       };
     }
     case "reveal-player": {
@@ -204,6 +217,7 @@ export function parseActionInput(body: unknown): ActionRequest {
         targetPlayerId: validateTargetPlayerId(input.targetPlayerId),
         minMax: validateMinMax(input.minMax),
         ...context!,
+        ...timer!, ...choice,
       };
     }
     case "request-control": {
@@ -235,4 +249,11 @@ function validateControl(input: Record<string, unknown>): ControlPrecondition {
     throw new BadRequestError("Missing or invalid round/controller precondition. Refresh the room.");
   }
   return { roundNumber: Number(input.roundNumber), controlRevision: Number(input.controlRevision) };
+}
+
+function validateTimer(input: Record<string, unknown>): TimerConfigPrecondition {
+  if (!Number.isSafeInteger(input.timerRevision) || Number(input.timerRevision) < 0) {
+    throw new BadRequestError("Missing or invalid timer precondition. Refresh the room.");
+  }
+  return { timerRevision: Number(input.timerRevision) };
 }

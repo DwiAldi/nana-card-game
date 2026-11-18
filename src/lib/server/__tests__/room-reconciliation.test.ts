@@ -36,9 +36,9 @@ test("chat-only authority cannot supply fallback context to game controls", () =
   const state = room();
   // Type and runtime boundaries both forbid a context-free control action.
   // @ts-expect-error chat factories accept only chat actions
-  const disguised: RoomReconciliationOptions = { kind: "chat", action: { type: "start" } };
+  const disguised: RoomReconciliationOptions = { kind: "chat", action: { type: "start", timerRevision: 0 } };
   // @ts-expect-error control factories require explicit displayed context
-  const missing: RoomReconciliationOptions = { kind: "action", action: { type: "start" } };
+  const missing: RoomReconciliationOptions = { kind: "action", action: { type: "start", timerRevision: 0 } };
   expect(() => createRoomReconciler("host", NOW, disguised)(state)).toThrow(/context/i);
   expect(() => createRoomReconciler("host", NOW, missing)(state)).toThrow(/context/i);
 });
@@ -156,7 +156,7 @@ test("requesting return during a partial challenge retains the current bot deadl
 test("human retry pins concrete min/max card and current turn; stale supplied card is rejected", () => {
   const state = room(); state.players[0].isPlaying = true; state.players[1].isPlaying = false;
   state.players[0].hand.push({ id: "foreign2", number: 10, isRevealed: false });
-  const options = { kind: "action" as const, action: { type: "reveal-player" as const, targetPlayerId: "host", minMax: "min" as const }, context: { kind: "human" as const, roundNumber: 1, controlRevision: 0 } };
+  const options = { kind: "action" as const, action: { type: "reveal-player" as const, targetPlayerId: "host", minMax: "min" as const }, context: { kind: "human" as const, roundNumber: 1, controlRevision: 0 }, timerRevision: 0 };
   const reconcile = createRoomReconciler("host", NOW, options);
   expect(reconcile(state).players[0].hand[0].isRevealed).toBe(true);
   const fresh = structuredClone(state); fresh.players[0].hand[0].isRevealed = true;

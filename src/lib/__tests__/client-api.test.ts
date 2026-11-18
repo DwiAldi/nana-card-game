@@ -5,6 +5,23 @@ import { estimateServerNow } from "../client-server-clock";
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("client game API", () => {
+  it("serializes explicit timer consent and optional reveal choice without smuggling fields", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ gameId: "room1234" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const expected = { roundNumber: 2, controlRevision: 4, timerRevision: 7, choiceId: "a".repeat(24), actorId: "forged", expiresAt: 99 };
+    await gameApi.setRevealTimer("room1234", 30, expected);
+    await gameApi.ready("room1234", true, expected);
+    await gameApi.start("room1234", expected);
+    await gameApi.rematchReady("room1234", true, expected);
+    await gameApi.startRematch("room1234", expected);
+    await gameApi.revealPublic("room1234", "b".repeat(24), expected);
+    await gameApi.revealPlayer("room1234", "c".repeat(32), "min", expected);
+    const bodies = fetchMock.mock.calls.map(call => JSON.parse(call[1].body));
+    expect(bodies[0]).toEqual({ action: "set-reveal-timer", roomId: "room1234", seconds: 30, roundNumber: 2, controlRevision: 4, timerRevision: 7 });
+    for (const body of bodies) { expect(body.timerRevision).toBe(7); expect(body).not.toHaveProperty("actorId"); expect(body).not.toHaveProperty("expiresAt"); }
+    for (const body of bodies.slice(0, 5)) expect(body).not.toHaveProperty("choiceId");
+    for (const body of bodies.slice(5)) expect(body.choiceId).toBe(expected.choiceId);
+  });
   it.each(["host", "join", "action", "poll"])("records full fetch and JSON parse time for %s", async lane => {
     let time = 100;
     vi.spyOn(performance, "now").mockImplementation(() => time);
@@ -20,7 +37,7 @@ describe("client game API", () => {
   it("serializes reactions with only explicit displayed control tokens", async () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ gameId: "room1234" }));
     vi.stubGlobal("fetch", fetchMock);
-    await gameApi.react("room1234", "love", { roundNumber: 2, controlRevision: 4, playerId: "forged", kind: "wow", caption: "injected", expiresAt: 99 } as Parameters<typeof gameApi.start>[1]);
+    await gameApi.react("room1234", "love", { roundNumber: 2, controlRevision: 4, playerId: "forged", kind: "wow", caption: "injected", expiresAt: 99 } as Parameters<typeof gameApi.react>[2]);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ action: "react", roomId: "room1234", kind: "love", roundNumber: 2, controlRevision: 4 });
     fetchMock.mockResolvedValue(Response.json({ error: "Wait", retryAfterSeconds: 2 }, { status: 429, headers: { "retry-after": "2" } }));
     await expect(gameApi.react("room1234", "nice", { roundNumber: 2, controlRevision: 4 })).rejects.toMatchObject({ status: 429, retryAfterSeconds: 2 });
@@ -28,11 +45,11 @@ describe("client game API", () => {
   it("sends displayed control and recovery target tokens and parses terminal codes", async () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ gameId: "room1234" }));
     vi.stubGlobal("fetch", fetchMock);
-    const expected = { roundNumber: 4, controlRevision: 9 };
+    const expected = { roundNumber: 4, controlRevision: 9, timerRevision: 0 };
     await gameApi.start("room1234", expected);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ action: "start", roomId: "room1234", ...expected });
     await gameApi.substituteBot("room1234", "a".repeat(32), 7, expected);
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ action: "substitute-bot", roomId: "room1234", targetPlayerId: "a".repeat(32), targetControlRevision: 7, ...expected });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ action: "substitute-bot", roomId: "room1234", targetPlayerId: "a".repeat(32), targetControlRevision: 7, roundNumber: 4, controlRevision: 9 });
     fetchMock.mockResolvedValue(Response.json({ error: "You are no longer seated in this room.", code: "ROOM_SEAT_UNAVAILABLE" }, { status: 403 }));
     await expect(gameApi.requestControl("room1234", expected)).rejects.toMatchObject({ status: 403, code: "ROOM_SEAT_UNAVAILABLE" });
   });
@@ -68,7 +85,7 @@ describe("client game API", () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ gameId: "roomabc123", viewerId: "viewer" }));
     vi.stubGlobal("fetch", fetchMock);
     await gameApi.join("roomabc123", "Guest");
-    const expected = { roundNumber: 1, controlRevision: 0 };
+    const expected = { roundNumber: 1, controlRevision: 0, timerRevision: 0 };
     await gameApi.start("roomabc123", expected);
     await gameApi.revealPublic("roomabc123", "1".repeat(24), expected);
     await gameApi.revealPlayer("roomabc123", "a".repeat(32), "min", expected);

@@ -80,8 +80,8 @@ describe("recovery storage contracts", () => {
   });
 
   it("preserves an excluded finished winner's result, winning cards and wins", () => {
-    let state = applyGameAction(explicit(), { type: "ready", isReady: true }, GUEST, T0);
-    state = applyGameAction(state, { type: "start" }, HOST, T0);
+    let state = applyGameAction(explicit(), { type: "ready", timerRevision: 0, isReady: true }, GUEST, T0);
+    state = applyGameAction(state, { type: "start", timerRevision: 0 }, HOST, T0);
     state.players[0].wins = 2;
     state.players[0].hand = [];
     state.players[1].hand = [];

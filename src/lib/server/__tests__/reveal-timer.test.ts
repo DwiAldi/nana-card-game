@@ -172,7 +172,7 @@ describe("pure reveal choice lifecycle", () => {
   it("starts a fresh deal and does not mutate either transition snapshot", () => {
     const state = lobby(); state.revealTimerSeconds = 60;
     let serial = 0;
-    const dealt = applyGameAction(state, { type: "start" }, host, 2000, { generateCardId: () => (++serial).toString(16).padStart(24, "0"), shuffle: items => items, generateChoiceId: id });
+    const dealt = applyGameAction(state, { type: "start", timerRevision: 0 }, host, 2000, { generateCardId: () => (++serial).toString(16).padStart(24, "0"), shuffle: items => items, generateChoiceId: id });
     expect(dealt.revealChoice).toEqual({ id: id(), playerId: host, roundNumber: 1, controlRevision: 0, expiresAt: 62000, startedByTimeout: false });
     const original = structuredClone(dealt);
     expect(syncRevealChoice(state, dealt, 2000, id).revealChoice).toEqual({ id: id(), playerId: host, roundNumber: 1, controlRevision: 0, expiresAt: 62000, startedByTimeout: false });

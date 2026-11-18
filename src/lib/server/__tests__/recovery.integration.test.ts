@@ -19,7 +19,7 @@ let admin: RedisClientType, repo: RedisGameRepository;
 const key = (id: string) => `${PREFIX}game:${id}`;
 const read = async (id: string) => (await repo.readGame(id))!;
 const context = (s: ServerState, owner: string): GameExecutionContext => ({ kind: "human", roundNumber: s.roundNumber ?? 1, controlRevision: recoveryOf(s.players.find(p => p.id === owner)!).controlRevision });
-const factory = (s: ServerState, owner: string, action: GameAction, now = NOW) => createRoomReconciler(owner, now, { kind: "action", action, context: context(s, owner) });
+const factory = (s: ServerState, owner: string, action: GameAction, now = NOW) => createRoomReconciler(owner, now, { kind: "action", action, context: context(s, owner), timerRevision: s.timerRevision ?? 0 });
 const act = async (id: string, owner: string, action: GameAction, now = NOW) => repo.updateGame(id, factory(await read(id), owner, action, now));
 const manage = (s: ServerState, type: "substitute-bot" | "remove-seat", target = G): GameAction => ({ type, targetPlayerId: target, targetControlRevision: recoveryOf(s.players.find(p => p.id === target)!).controlRevision });
 const poll = (id: string, owner = H, now = NOW) => repo.updateGame(id, createRoomReconciler(owner, now, { kind: "poll", randomIndex: () => 0 }));
@@ -256,7 +256,7 @@ if (!URL) it.skip("recovery integration requires explicit disposable TEST_REDIS_
   });
 
   it("lobby removal/rejoin allocates unique seat and fresh token; old membership cannot act", async () => {
-    const s = await seed("stage:lobby"), old = factory(s, G, { type: "ready", isReady: true });
+    const s = await seed("stage:lobby"), old = factory(s, G, { type: "ready", timerRevision: 0, isReady: true });
     await act(s.gameId, H, manage(s, "remove-seat"));
     await expect(poll(s.gameId, G)).rejects.toThrow();
     const rejoined = await repo.updateGame(s.gameId, state => applyGameAction(state, { type: "join", name: "Again" }, G, NOW));
@@ -274,7 +274,7 @@ if (!URL) it.skip("recovery integration requires explicit disposable TEST_REDIS_
     s.players[1].collection = [card(30, 7, true), card(31, 7, true), card(32, 7, true)];
     s.roundResult = { roundNumber: 1, winnerId: G, reason: "sevens" };
     await admin.set(key(s.gameId), JSON.stringify(s), { expiration: "KEEPTTL" });
-    const pending = paused(s.gameId, factory(s, H, { type: "rematch-start", roundNumber: 1 }));
+    const pending = paused(s.gameId, factory(s, H, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }));
     await pending.ready;
     try {
       if (kind === "return") await act(s.gameId, G, { type: "request-control" });
@@ -292,11 +292,11 @@ if (!URL) it.skip("recovery integration requires explicit disposable TEST_REDIS_
       const returned = await read(s.gameId);
       expect(returned.roundNumber).toBe(1); expect(returned.players[1].rematchReady).toBe(false);
       expect(returned.players[1].wins).toBe(1);
-      await act(s.gameId, G, { type: "rematch-ready", roundNumber: 1, isReady: true });
+      await act(s.gameId, G, { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady: true });
     } else expect(outcome.error).toBeUndefined();
     if (kind === "return") {
       const latest = await read(s.gameId);
-      const starts = await contend(latest, [1, 2].map(() => factory(latest, H, { type: "rematch-start", roundNumber: 1 })));
+      const starts = await contend(latest, [1, 2].map(() => factory(latest, H, { type: "rematch-start", timerRevision: 0, roundNumber: 1 })));
       expect(starts.filter(result => result.error === undefined)).toHaveLength(1);
       expect(starts[1].error).toBeInstanceOf(Error);
       expect((await read(s.gameId)).revision).toBe(latest.revision! + 1);
@@ -319,7 +319,7 @@ if (!URL) it.skip("recovery integration requires explicit disposable TEST_REDIS_
     s.roundResult = { roundNumber: 1, winnerId: G, reason: "sevens" };
     await admin.set(key(s.gameId), JSON.stringify(s), { expiration: "KEEPTTL" });
     const delayed = factory(s, kind === "return" ? G : H, kind === "return" ? { type: "request-control" } : manage(s, "remove-seat"));
-    const started = await act(s.gameId, H, { type: "rematch-start", roundNumber: 1 });
+    const started = await act(s.gameId, H, { type: "rematch-start", timerRevision: 0, roundNumber: 1 });
     await expect(repo.updateGame(s.gameId, delayed)).rejects.toThrow(/changed/i);
     expect(await read(s.gameId)).toEqual(started);
     expect(started.roundNumber).toBe(2); expect(started.players[1].wins).toBe(1);

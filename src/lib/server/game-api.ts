@@ -17,7 +17,8 @@ import {
 } from "./session";
 import { parseActionInput, validateRoomId, type ActionRequest } from "./validation";
 import { toPublicState } from "./public-state";
-import { createRoomReconciler } from "./room-reconciliation";
+import { createRoomCommand } from "./room-command";
+import { configureRevealTimer } from "./reveal-timer";
 import { applyReaction, ReactionCooldownError } from "./reactions";
 
 export interface GameApiDependencies {
@@ -138,8 +139,8 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
       const roomId = input.roomId;
       // Construct once before WATCH. Only the chat-specific factory may derive
       // its context under the transaction; every game control supplies tokens.
-      const requestNow = now();
       if (input.action === "react") {
+        const requestNow = now();
         // Pin request identity/time outside WATCH. Every retry still checks the
         // latest membership, displayed control tokens and seat cooldown.
         const id = randomBytes(12).toString("hex");
@@ -148,13 +149,22 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
           applyReaction(current, input.kind, session.playerId, expected, requestNow, () => id));
         return jsonNoStore(toPublicState(state, session.playerId, now()));
       }
-      const reconcile = input.action === "chat"
-        ? createRoomReconciler(session.playerId, requestNow, { kind: "chat", action: { type: "chat", message: input.message } })
-        : createRoomReconciler(session.playerId, requestNow, {
+      if (input.action === "set-reveal-timer") {
+        const state = await deps.repository.updateGame(roomId, current =>
+          configureRevealTimer(current, session.playerId, input.seconds, input, now()));
+        return jsonNoStore(toPublicState(state, session.playerId, now()));
+      }
+      const command = input.action === "chat"
+        ? createRoomCommand(session.playerId, now, { kind: "chat", action: { type: "chat", message: input.message } })
+        : createRoomCommand(session.playerId, now, {
           kind: "action", action: toEngineAction(input),
           context: { kind: "human", roundNumber: input.roundNumber, controlRevision: input.controlRevision },
+          ...("timerRevision" in input ? { timerRevision: input.timerRevision } : {}),
+          ...("choiceId" in input ? { choiceId: input.choiceId } : {}),
         });
-      const state = await deps.repository.updateGame(roomId, reconcile);
+      const state = await deps.repository.updateGame(roomId, command.transition);
+      const rejection = command.rejection();
+      if (rejection) throw rejection;
       return jsonNoStore(toPublicState(state, session.playerId, now()));
     } catch (error: unknown) {
       if (error instanceof ReactionCooldownError) {
@@ -175,7 +185,7 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
       const session = await requireSession(request);
       const pollLimit = await checkLimit("poll", session.playerId);
       if (pollLimit) return pollLimit;
-      const state = await deps.repository.pollGame(roomId, session.playerId, now());
+      const state = await deps.repository.pollGame(roomId, session.playerId, now);
       if (!state) throw new NotFoundError("Game not found");
       return jsonNoStore(toPublicState(state, session.playerId, now()));
     } catch (error: unknown) {
@@ -186,7 +196,7 @@ export function createGameApi(deps: GameApiDependencies): GameApi {
   return { action, gameState };
 }
 
-function toEngineAction(input: Exclude<ActionRequest, { action: "host" | "join" | "react" }>): GameAction {
+function toEngineAction(input: Exclude<ActionRequest, { action: "host" | "join" | "react" | "set-reveal-timer" }>): GameAction {
   switch (input.action) {
     case "substitute-bot":
     case "remove-seat":
@@ -194,13 +204,13 @@ function toEngineAction(input: Exclude<ActionRequest, { action: "host" | "join" 
     case "request-control":
       return { type: "request-control" };
     case "rematch-ready":
-      return { type: "rematch-ready", roundNumber: input.roundNumber, isReady: input.isReady };
+      return { type: "rematch-ready", roundNumber: input.roundNumber, isReady: input.isReady, timerRevision: input.timerRevision };
     case "rematch-start":
-      return { type: "rematch-start", roundNumber: input.roundNumber };
+      return { type: "rematch-start", roundNumber: input.roundNumber, timerRevision: input.timerRevision };
     case "start":
-      return { type: "start" };
+      return { type: "start", timerRevision: input.timerRevision };
     case "ready":
-      return { type: "ready", isReady: input.isReady };
+      return { type: "ready", isReady: input.isReady, timerRevision: input.timerRevision };
     case "reveal-public":
       return { type: "reveal-public", cardId: input.cardId };
     case "reveal-player":

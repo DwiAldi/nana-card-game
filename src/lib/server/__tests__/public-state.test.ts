@@ -400,9 +400,9 @@ describe("toPublicState", () => {
     let state = createGameState("roomabc123", P1, "Host", NOW);
     state = applyGameAction(state, { type: "join", name: "Two" }, P2, NOW);
     state = applyGameAction(state, { type: "join", name: "Three" }, P3, NOW);
-    state = applyGameAction(state, { type: "ready", isReady: true }, P2, NOW);
-    state = applyGameAction(state, { type: "ready", isReady: true }, P3, NOW);
-    state = applyGameAction(state, { type: "start" }, P1, NOW);
+    state = applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, P2, NOW);
+    state = applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, P3, NOW);
+    state = applyGameAction(state, { type: "start", timerRevision: 0 }, P1, NOW);
     const publicState = toPublicState(state, P2);
     for (const player of publicState.players) {
       for (const handCard of player.hand) {
@@ -428,9 +428,9 @@ describe("toPublicState", () => {
     let state = createGameState("roomabc123", P1, "Host", NOW);
     state = applyGameAction(state, { type: "join", name: "Two" }, P2, NOW);
     state = applyGameAction(state, { type: "join", name: "Three" }, P3, NOW);
-    state = applyGameAction(state, { type: "ready", isReady: true }, P2, NOW);
-    state = applyGameAction(state, { type: "ready", isReady: true }, P3, NOW);
-    state = applyGameAction(state, { type: "start" }, P1, NOW);
+    state = applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, P2, NOW);
+    state = applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, P3, NOW);
+    state = applyGameAction(state, { type: "start", timerRevision: 0 }, P1, NOW);
 
     const asOwner = toPublicState(state, P2);
     const owner = asOwner.players.find((p) => p.id === P2)!;

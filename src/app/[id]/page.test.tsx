@@ -37,7 +37,7 @@ describe("room stage presentation", () => {
     vi.useFakeTimers();
     let view: ReturnType<typeof render> | undefined;
     try {
-      const slow: PublicGameState = { ...lobby, gameStage: "stage:game-over", revision: 1, serverNow: 1000,
+      const slow: PublicGameState = { ...lobby, gameStage: "stage:game-over", revision: 1, serverNow: 1000, timerRevision: 2,
         players: [{ ...lobby.players[0], reaction: { id: "old", kind: "nice", expiresAt: 2500 } }] };
       await act(async () => { vi.advanceTimersByTime(2000); });
       recordResponseTiming(slow, 0, performance.now());
@@ -51,7 +51,7 @@ describe("room stage presentation", () => {
       fireEvent.click(screen.getByRole("button", { name: "Test rematch vote" }));
       await act(async () => { vi.advanceTimersByTime(1000); });
       expect(gameApi.poll).toHaveBeenCalledTimes(2);
-      const fast: PublicGameState = { ...slow, revision: 3, roundNumber: 2, serverNow: 1100,
+      const fast: PublicGameState = { ...slow, revision: 3, roundNumber: 2, serverNow: 1100, timerRevision: 4,
         players: slow.players.map(player => ({ ...player, recovery: { controller: "human", controlRevision: 7, excluded: false, returnRequested: false } })) };
       await act(async () => {
         vi.advanceTimersByTime(10);
@@ -72,6 +72,8 @@ describe("room stage presentation", () => {
       expect(gameApi.react).toHaveBeenCalledWith("room1234", "wow", { roundNumber: 2, controlRevision: 7 });
       expect(screen.getByRole("alert").textContent).toBe("Server cooldown remains authoritative");
       expect(trigger.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: "Test rematch vote" }));
+      expect(gameApi.rematchReady).toHaveBeenLastCalledWith("room1234", true, { roundNumber: 2, controlRevision: 7, timerRevision: 4 });
     } finally { view?.unmount(); vi.useRealTimers(); }
   });
 
@@ -226,7 +228,7 @@ describe("room stage presentation", () => {
     ) });
     render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Ready" }));
-    await waitFor(() => expect(gameApi.ready).toHaveBeenCalledWith("room1234", true, { roundNumber: 1, controlRevision: 0 }));
+    await waitFor(() => expect(gameApi.ready).toHaveBeenCalledWith("room1234", true, { roundNumber: 1, controlRevision: 0, timerRevision: 0 }));
     expect(await screen.findByText((_, element) => element?.tagName === "SMALL" && element.textContent === "Ready · Connected")).toBeDefined();
   });
 
@@ -237,10 +239,10 @@ describe("room stage presentation", () => {
     vi.mocked(gameApi.startRematch).mockResolvedValue({ ...result, roundNumber: 6, gameStage: "stage:in-game" });
     render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Test rematch vote" }));
-    await waitFor(() => expect(gameApi.rematchReady).toHaveBeenCalledWith("room1234", true, { roundNumber: 5, controlRevision: 12 }));
+    await waitFor(() => expect(gameApi.rematchReady).toHaveBeenCalledWith("room1234", true, { roundNumber: 5, controlRevision: 12, timerRevision: 0 }));
     await waitFor(() => expect((screen.getByRole("button", { name: "Test rematch start" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Test rematch start" }));
-    await waitFor(() => expect(gameApi.startRematch).toHaveBeenCalledWith("room1234", { roundNumber: 5, controlRevision: 12 }));
+    await waitFor(() => expect(gameApi.startRematch).toHaveBeenCalledWith("room1234", { roundNumber: 5, controlRevision: 12, timerRevision: 0 }));
   });
 
   it("keeps rematch errors adjacent to the results instead of losing the board", async () => {
@@ -270,7 +272,7 @@ describe("room stage presentation", () => {
     ["substitute-bot", "substituteBot", ["target", 7]], ["remove-seat", "removeSeat", ["target", 7]],
     ["request-control", "requestControl", []],
   ] as const)("pins %s to the displayed actor and target tokens", async (action, method, args) => {
-    const state = { ...lobby, gameStage: "stage:game-over" as const, roundNumber: 4, players: [
+    const state = { ...lobby, gameStage: "stage:game-over" as const, roundNumber: 4, timerRevision: 8, players: [
       { ...lobby.players[0], recovery: { controller: "human" as const, controlRevision: 9, excluded: false, returnRequested: false } },
       { ...lobby.players[0], id: "target", recovery: { controller: "human" as const, controlRevision: 7, excluded: false, returnRequested: false } },
     ] };
@@ -278,7 +280,30 @@ describe("room stage presentation", () => {
     vi.mocked(gameApi[method]).mockResolvedValue(state);
     render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>);
     fireEvent.click(await screen.findByRole("button", { name: action }));
-    await waitFor(() => expect(gameApi[method]).toHaveBeenCalledWith("room1234", ...args, { roundNumber: 4, controlRevision: 9 }));
+    await waitFor(() => expect(gameApi[method]).toHaveBeenCalledWith("room1234", ...args, { roundNumber: 4, controlRevision: 9, timerRevision: 8 }));
+  });
+
+  it("captures the displayed reveal choice before awaiting transport and rejects older response authority", async () => {
+    vi.useFakeTimers();
+    let view: ReturnType<typeof render> | undefined;
+    try {
+      const initial: PublicGameState = { ...lobby, revision: 1, timerRevision: 4, revealTimerSeconds: 30,
+        gameStage: "stage:in-game", gameSubStage: "sub:playing",
+        revealChoice: { id: "a".repeat(24), playerId: "host", roundNumber: 1, controlRevision: 0, expiresAt: 31_000, startedByTimeout: false } };
+      const fresh: PublicGameState = { ...initial, revision: 3,
+        revealChoice: { ...initial.revealChoice!, id: "b".repeat(24), expiresAt: 32_000 } };
+      let resolveReveal!: (state: PublicGameState) => void;
+      vi.mocked(gameApi.poll).mockResolvedValueOnce(initial).mockResolvedValue(fresh);
+      vi.mocked(gameApi.revealPublic).mockReturnValueOnce(new Promise(resolve => { resolveReveal = resolve; })).mockResolvedValue(fresh);
+      await act(async () => { view = render(<ChakraProvider value={defaultSystem}><GameRoomPage /></ChakraProvider>); });
+      fireEvent.click(screen.getByRole("button", { name: "reveal-public" }));
+      expect(gameApi.revealPublic).toHaveBeenLastCalledWith("room1234", "card", { roundNumber: 1, controlRevision: 0, timerRevision: 4, choiceId: "a".repeat(24) });
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(gameApi.poll).toHaveBeenCalledTimes(2);
+      await act(async () => { resolveReveal({ ...initial, revision: 2 }); });
+      fireEvent.click(screen.getByRole("button", { name: "reveal-public" }));
+      expect(gameApi.revealPublic).toHaveBeenLastCalledWith("room1234", "card", { roundNumber: 1, controlRevision: 0, timerRevision: 4, choiceId: "b".repeat(24) });
+    } finally { view?.unmount(); vi.useRealTimers(); }
   });
 
   it("freezes bot-controlled game actions while permitting chat and request-control", async () => {
@@ -293,7 +318,7 @@ describe("room stage presentation", () => {
     await waitFor(() => expect(gameApi.chat).toHaveBeenCalledWith("room1234", "hello"));
     await waitFor(() => expect((screen.getByRole("button", { name: "request-control" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "request-control" }));
-    await waitFor(() => expect(gameApi.requestControl).toHaveBeenCalledWith("room1234", { roundNumber: 1, controlRevision: 3 }));
+    await waitFor(() => expect(gameApi.requestControl).toHaveBeenCalledWith("room1234", { roundNumber: 1, controlRevision: 3, timerRevision: 0 }));
   });
 
   it("ignores an in-flight poll after a terminal action error", async () => {

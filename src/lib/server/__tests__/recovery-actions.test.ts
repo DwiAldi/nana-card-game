@@ -101,7 +101,7 @@ describe("guarded recovery intents", () => {
     const rejoined = applyGameAction(removed, { type: "join", name: "Again" }, GUEST, NOW);
     expect(rejoined.players.map(p => p.seat)).toEqual([1, 3, 2]);
     expect(rejoined.players[2].recovery!.controlRevision).toBe(10);
-    denied(rejoined, () => applyGameAction(rejoined, { type: "ready", isReady: true }, GUEST, NOW, undefined, oldContext));
+    denied(rejoined, () => applyGameAction(rejoined, { type: "ready", timerRevision: 0, isReady: true }, GUEST, NOW, undefined, oldContext));
   });
   test("result removal excludes without rescoring or deleting winner data", () => {
     const state = room("stage:game-over"); state.players[1].isWinner = true; state.players[1].isReady = true; state.players[1].rematchReady = true;
@@ -110,7 +110,7 @@ describe("guarded recovery intents", () => {
     expect(next.players[1]).toEqual({ ...state.players[1], isReady: false, rematchReady: false, recovery: { ...state.players[1].recovery, excluded: true, returnRequested: false, controlRevision: 9 } });
     expect(next.roundResult).toEqual(state.roundResult);
     denied(next, () => run(next, targetIntent(next, "remove-seat")));
-    denied(next, () => applyGameAction(next, { type: "rematch-ready", roundNumber: 1, isReady: true }, GUEST, NOW));
+    denied(next, () => applyGameAction(next, { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady: true }, GUEST, NOW));
   });
   test.each(["guest", "foreign", "connected", "host", "stale", "grace", "unknown-stage"])("removal rejects %s immutably", kind => {
     const state = room("stage:lobby"); let intent = targetIntent(state, "remove-seat");
@@ -144,10 +144,10 @@ describe("guarded recovery intents", () => {
 describe("engine execution authority", () => {
   test("host management uses the reconciled host rather than its old member object", () => {
     const state = room("stage:lobby"); state.players[0].lastSeenAt = 1000; state.players[1].lastSeenAt = NOW; state.players[1].isReady = true;
-    denied(state, () => applyGameAction(state, { type: "start" }, HOST, NOW));
+    denied(state, () => applyGameAction(state, { type: "start", timerRevision: 0 }, HOST, NOW));
     state.players[0].isReady = true;
     // The new host is recognized, but the absent former host still blocks the deal.
-    denied(state, () => applyGameAction(state, { type: "start" }, GUEST, NOW), /disconnected/);
+    denied(state, () => applyGameAction(state, { type: "start", timerRevision: 0 }, GUEST, NOW), /disconnected/);
   });
   test("explicit stale round and bot authority on a human seat cannot reveal", () => {
     const state = room();
@@ -160,7 +160,7 @@ describe("engine execution authority", () => {
     denied(bot, () => applyGameAction(bot, { type: "reveal-public", cardId: "public" }, GUEST, NOW));
     expect(applyGameAction(bot, { type: "reveal-public", cardId: "public" }, GUEST, NOW, undefined, context).publicCards![0].isRevealed).toBe(true);
     expect(applyGameAction(bot, { type: "chat", message: "hello" }, GUEST, NOW).messages[0].content).toBe("hello");
-    for (const action of [{ type: "ready", isReady: true }, { type: "start" }, { type: "rematch-ready", roundNumber: 1, isReady: true }, { type: "rematch-start", roundNumber: 1 }] as const) {
+    for (const action of [{ type: "ready", timerRevision: 0, isReady: true }, { type: "start", timerRevision: 0 }, { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady: true }, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }] as const) {
       denied(bot, () => applyGameAction(bot, action, GUEST, NOW));
     }
     denied(bot, () => applyGameAction(bot, { type: "chat", message: "bot chat" }, GUEST, NOW, undefined, context));

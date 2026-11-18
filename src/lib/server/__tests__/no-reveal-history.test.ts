@@ -10,8 +10,8 @@ const started = () => {
   let id = 0;
   let state = createGameState("memory1234", HOST, "Host", NOW);
   state = applyGameAction(state, { type: "join", name: "Guest" }, GUEST, NOW);
-  state = applyGameAction(state, { type: "ready", isReady: true }, GUEST, NOW);
-  return applyGameAction(state, { type: "start" }, HOST, NOW, {
+  state = applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, GUEST, NOW);
+  return applyGameAction(state, { type: "start", timerRevision: 0 }, HOST, NOW, {
     generateCardId: () => (++id).toString(16).padStart(24, "0"),
     shuffle: items => items,
   });

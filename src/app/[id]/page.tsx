@@ -11,6 +11,7 @@ import { toaster } from "@/components/ui/toaster";
 import { gameApi, GameApiError } from "@/lib/client-api";
 import type { MinMax } from "@/lib/game-helper";
 import type { MultiplayerAction, PublicGameState } from "@/types";
+import { timerRevisionOf, type RevealTimerSeconds } from "@/lib/reveal-timer";
 import { RoomLobby } from "@/features/lobby/RoomLobby";
 import { acceptConfirmedState } from "@/lib/client-game-state";
 import { recoveryOf } from "@/lib/room-recovery";
@@ -80,16 +81,19 @@ const GameRoomSession = ({ id }: { id: string }) => {
     const viewer = serverState.players.find(player => player.id === serverState.viewerId);
     if (!viewer || recoveryOf(viewer).excluded ||
         (recoveryOf(viewer).controller === "bot" && action !== "chat" && action !== "request-control")) return;
-    const expected = { roundNumber: serverState.roundNumber ?? 1, controlRevision: recoveryOf(viewer).controlRevision };
+    // Capture the displayed confirmed snapshot before any await, never fresh poll authority.
+    const expected = { roundNumber: serverState.roundNumber ?? 1, controlRevision: recoveryOf(viewer).controlRevision,
+      timerRevision: timerRevisionOf(serverState), ...(serverState.revealChoice ? { choiceId: serverState.revealChoice.id } : {}) };
     const lifecycle = pollLifecycle.current;
     actionEpoch.current += 1;
     setActionPending(true);
     setActionError("");
     setRecoveryError("");
     try {
-      const payload = (data ?? {}) as { cardId: string; targetPlayerId: string; minMax: MinMax; isReady: boolean; message: string };
+      const payload = (data ?? {}) as { cardId: string; targetPlayerId: string; minMax: MinMax; isReady: boolean; message: string; seconds: RevealTimerSeconds };
       let next: PublicGameState;
       switch (action) {
+        case "set-reveal-timer": next = await gameApi.setRevealTimer(id, payload.seconds, expected); break;
         case "start": next = await gameApi.start(id, expected); break;
         case "ready": next = await gameApi.ready(id, payload.isReady, expected); break;
         case "rematch-ready": next = await gameApi.rematchReady(id, payload.isReady, expected); break;

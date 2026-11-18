@@ -21,6 +21,7 @@ import { recoveryOf, type ControlPrecondition } from "@/lib/room-recovery";
 import { nextControlRevision, reconcileRecovery } from "./recovery-state";
 import { applyRecoveryAction, type RecoveryIntent } from "./recovery-actions";
 import { syncRevealChoice } from "./reveal-timer";
+import { timerRevisionOf } from "@/lib/reveal-timer";
 
 /**
  * Authorized game transitions.
@@ -52,10 +53,10 @@ export interface GameExecutionContext extends ControlPrecondition {
 export type GameAction =
   | RecoveryIntent
   | { type: "join"; name: string }
-  | { type: "ready"; isReady: boolean }
-  | { type: "start" }
-  | { type: "rematch-ready"; roundNumber: number; isReady: boolean }
-  | { type: "rematch-start"; roundNumber: number }
+  | { type: "ready"; isReady: boolean; timerRevision: number }
+  | { type: "start"; timerRevision: number }
+  | { type: "rematch-ready"; roundNumber: number; isReady: boolean; timerRevision: number }
+  | { type: "rematch-start"; roundNumber: number; timerRevision: number }
   | { type: "reveal-public"; cardId: string }
   | {
       type: "reveal-player";
@@ -274,6 +275,11 @@ function applyAction(
     return player;
   };
   requireTokens(state);
+  if (action.type === "ready" || action.type === "start" || action.type === "rematch-ready" || action.type === "rematch-start") {
+    if (!Number.isSafeInteger(action.timerRevision) || action.timerRevision < 0 || action.timerRevision !== timerRevisionOf(state)) {
+      throw new ConflictError("Timer configuration changed. Refresh the room before consenting.");
+    }
+  }
   if (action.type === "substitute-bot" || action.type === "request-control" || action.type === "remove-seat") {
     if (execution.kind !== "human") throw new ForbiddenError("Only humans can manage seat recovery");
     return applyRecoveryAction(state, action, playerId, execution, now);

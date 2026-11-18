@@ -138,8 +138,8 @@ export function createRoomTransition(
       let action = options.action;
       if (action.type === "reveal-public" || action.type === "reveal-player") {
         if (humanGuard!.activeKey !== activeKey(next)) throw new ConflictError("The active turn changed. Refresh the room.");
-        if (timerSecondsOf(next) !== 0 && (options.timerRevision !== timerRevisionOf(next) ||
-            !options.choiceId || options.choiceId !== next.revealChoice?.id || humanGuard!.choiceId !== next.revealChoice?.id)) {
+        if (options.timerRevision !== timerRevisionOf(next)) throw new ConflictError("Timer configuration changed. Refresh the room.");
+        if (timerSecondsOf(next) !== 0 && (!options.choiceId || options.choiceId !== next.revealChoice?.id || humanGuard!.choiceId !== next.revealChoice?.id)) {
           throw new ConflictError("Reveal choice changed. Refresh the room.");
         }
         if (action.type === "reveal-player") action = { ...action, selectedCardId: humanGuard!.selectedCardId };

@@ -15,13 +15,15 @@ import { createGameApi } from "@/lib/server/game-api";
 import { reconcileRoom } from "@/lib/server/room-reconciliation";
 import { recoveryOf } from "@/lib/room-recovery";
 import * as roomReconciliation from "@/lib/server/room-reconciliation";
+import * as roomCommand from "@/lib/server/room-command";
 import * as engine from "@/lib/server/game-engine";
 
 const ORIGIN = "https://cards.example.com";
 const ROOM = "roomabc123";
 const P1 = "a1".repeat(16);
 const P2 = "b2".repeat(16);
-const CONTROL = { roundNumber: 1, controlRevision: 0 };
+const SEAT = { roundNumber: 1, controlRevision: 0 };
+const CONTROL = { ...SEAT, timerRevision: 0 };
 const config: ServerConfig = {
   nodeEnv: "development",
   appOrigin: ORIGIN,
@@ -50,7 +52,7 @@ class MemoryRepository implements GameRepository {
     return structuredClone(this.state);
   }
 
-  async pollGame(_roomId: string, playerId: string, now = 2000) {
+  async pollGame(_roomId: string, playerId: string, now: number | (() => number) = 2000) {
     if (this.failure) throw this.failure;
     if (!this.state) return null;
     this.state = reconcileRoom(this.state, playerId, now, { kind: "poll" });
@@ -123,8 +125,131 @@ async function authenticated(store: SessionStore, playerId: string) {
 }
 
 describe("secure game API", () => {
+  describe("timer controls", () => {
+    it.each(["ready", "start", "rematch-ready", "rematch-start"] as const)("direct engine %s cannot bypass explicit configuration consent", type => {
+      const state = engine.applyGameAction(createGameState(ROOM, P1, "Host", 1000), { type: "join", name: "Guest" }, P2, 1000);
+      for (const timerRevision of [undefined, 1]) {
+        expect(() => engine.applyGameAction(state, { type, isReady: true, roundNumber: 1, timerRevision } as engine.GameAction, P2, 2000)).toThrow(/timer/i);
+      }
+    });
+    const payload = { action: "set-reveal-timer", roomId: ROOM, seconds: 30, ...CONTROL, timerRevision: 0 };
+    it("configures without reconciling gameplay and clears only confirmed human consent", async () => {
+      const { api, repository, sessions } = await fixture();
+      repository.state = engine.applyGameAction(createGameState(ROOM, P1, "Host", 1000), { type: "join", name: "Guest" }, P2, 1000);
+      repository.state.players[1].isReady = true;
+      const headers = { cookie: await authenticated(sessions, P1) };
+      expect((await api.action(post(payload, headers))).status).toBe(200);
+      expect(repository.state).toMatchObject({ revealTimerSeconds: 30, timerRevision: 1, players: [{ id: P1 }, { id: P2, isReady: false }] });
+      repository.state!.players[1].isReady = true;
+      const before = structuredClone(repository.state);
+      expect((await api.action(post({ ...payload, timerRevision: 1 }, headers))).status).toBe(200);
+      expect(repository.state).toEqual(before);
+      expect((await api.action(post(payload, headers))).status).toBe(409);
+      expect(repository.state).toEqual(before);
+    });
+    it.each(["guest", "former-host", "bot", "disconnected", "excluded", "active"])("rejects %s configuration without altering state", async reason => {
+      const { api, repository, sessions } = await fixture({ now: () => 100_000 });
+      repository.state = engine.applyGameAction(createGameState(ROOM, P1, "Host", 1000), { type: "join", name: "Guest" }, P2, 1000);
+      repository.state.players.forEach(p => { p.lastSeenAt = 100_000; });
+      if (reason === "former-host") { repository.state.players[0].isHost = false; repository.state.players[1].isHost = true; }
+      if (reason === "bot") repository.state.players[0].recovery!.controller = "bot";
+      if (reason === "excluded") repository.state.players[0].recovery!.excluded = true;
+      if (reason === "disconnected") repository.state.players[0].lastSeenAt = 1000;
+      if (reason === "active") { repository.state.gameStage = "stage:in-game"; repository.state.gameSubStage = "sub:playing"; repository.state.players[0].isPlaying = true; }
+      const before = structuredClone(repository.state);
+      const response = await api.action(post({ ...payload, controlRevision: reason === "guest" ? recoveryOf(repository.state.players[1]).controlRevision : 0 }, { cookie: await authenticated(sessions, reason === "guest" ? P2 : P1) }));
+      expect(response.status).toBe(reason === "active" ? 409 : 403);
+      expect(repository.state).toEqual(before);
+    });
+    it("rejects missing or stale consent even when Off", async () => {
+      const { api, repository, sessions } = await fixture();
+      repository.state = engine.applyGameAction(createGameState(ROOM, P1, "Host", 1000), { type: "join", name: "Guest" }, P2, 1000);
+      const body = { action: "ready", roomId: ROOM, isReady: true, roundNumber: 1, controlRevision: recoveryOf(repository.state.players[1]).controlRevision };
+      const headers = { cookie: await authenticated(sessions, P2) };
+      expect((await api.action(post(body, headers))).status).toBe(400);
+      expect((await api.action(post({ ...body, timerRevision: 1 }, headers))).status).toBe(409);
+      expect(repository.state.players[1].isReady).toBe(false);
+    });
+    it("results configuration preserves the result, scores, cards and social slots while clearing human rematch consent", async () => {
+      const { api, repository, sessions } = await fixture();
+      repository.state = engine.applyGameAction(createGameState(ROOM, P1, "Host", 1000), { type: "join", name: "Guest" }, P2, 1000);
+      repository.state.gameStage = "stage:game-over";
+      repository.state.players.forEach(p => { p.isReady = true; p.rematchReady = true; });
+      repository.state.players[0].wins = 2;
+      repository.state.players[0].reaction = { id: "a".repeat(24), kind: "love", expiresAt: 4000 };
+      repository.state.players[0].collection = [1, 2, 3].map(i => ({ id: i.toString(16).padStart(24, "0"), number: 7, isRevealed: true }));
+      repository.state.roundResult = { roundNumber: 1, winnerId: P1, reason: "sevens" };
+      const before = structuredClone(repository.state);
+      const response = await api.action(post(payload, { cookie: await authenticated(sessions, P1) }));
+      expect(response.status).toBe(200);
+      expect(repository.state).toEqual({ ...before, revealTimerSeconds: 30, timerRevision: 1, players: before.players.map(p => ({ ...p, isReady: false, rematchReady: false })) });
+    });
+    it.each([undefined, "c".repeat(24)])("requires the exact displayed choice for a timely timed reveal (%s)", async choiceId => {
+      const { api, repository, sessions } = await fixture();
+      repository.state = createGameState(ROOM, P1, "Host", 1000);
+      repository.state.gameStage = "stage:in-game"; repository.state.gameSubStage = "sub:playing";
+      repository.state.players[0].isPlaying = true; repository.state.revealTimerSeconds = 30;
+      repository.state.revealChoice = { id: "a".repeat(24), playerId: P1, ...SEAT, expiresAt: 31_000, startedByTimeout: false };
+      repository.state.publicCards = [{ id: "b".repeat(24), number: 5, isRevealed: false }];
+      const before = structuredClone(repository.state);
+      const response = await api.action(post({ action: "reveal-public", roomId: ROOM, cardId: "b".repeat(24), ...CONTROL, choiceId }, { cookie: await authenticated(sessions, P1) }));
+      expect(response.status).toBe(409); expect(repository.state).toEqual(before);
+    });
+    it.each([false, true])("commits timeout before late HTTP rejection (storage failure %s)", async fails => {
+      const { api, repository, sessions } = await fixture({ now: () => 31_000 });
+      repository.state = engine.applyGameAction(createGameState(ROOM, P1, "Host", 1000), { type: "join", name: "Guest" }, P2, 1000);
+      repository.state.gameStage = "stage:in-game"; repository.state.gameSubStage = "sub:playing";
+      repository.state.players[0].isPlaying = true;
+      repository.state.players.forEach(p => { p.lastSeenAt = 31_000; });
+      repository.state.revealTimerSeconds = 30;
+      repository.state.revealChoice = { id: "a".repeat(24), playerId: P1, roundNumber: 1, controlRevision: 0, expiresAt: 31_000, startedByTimeout: false };
+      repository.state.publicCards = [{ id: "b".repeat(24), number: 5, isRevealed: false }];
+      if (fails) vi.spyOn(repository, "updateGame").mockImplementation(async (_id, transition) => { await transition(structuredClone(repository.state!)); throw new Error("storage failed"); });
+      const response = await api.action(post({ action: "reveal-public", roomId: ROOM, cardId: "b".repeat(24), ...CONTROL, timerRevision: 0, choiceId: "a".repeat(24) }, { cookie: await authenticated(sessions, P1) }));
+      expect(response.status).toBe(fails ? 503 : 409);
+      expect(repository.state.publicCards[0].isRevealed).toBe(false);
+      expect(repository.state.players.find(p => p.isPlaying)!.id).toBe(fails ? P1 : P2);
+      if (!fails) expect(repository.state.revealChoice).toMatchObject({ playerId: P2, expiresAt: 61_000, startedByTimeout: true });
+    });
+    it("checks displayed configuration even for an Off reveal without a choice", async () => {
+      const { api, repository, sessions } = await fixture();
+      repository.state = createGameState(ROOM, P1, "Host", 1000);
+      repository.state.gameStage = "stage:in-game"; repository.state.gameSubStage = "sub:playing";
+      repository.state.players[0].isPlaying = true;
+      repository.state.publicCards = [{ id: "b".repeat(24), number: 5, isRevealed: false }];
+      const headers = { cookie: await authenticated(sessions, P1) };
+      const body = { action: "reveal-public", roomId: ROOM, cardId: "b".repeat(24), ...CONTROL };
+      expect((await api.action(post({ ...body, timerRevision: 1 }, headers))).status).toBe(409);
+      expect(repository.state.publicCards[0].isRevealed).toBe(false);
+      expect((await api.action(post(body, headers))).status).toBe(200);
+    });
+    it("passes a fresh clock provider into the actual watched API retry", async () => {
+      let time = 30_999;
+      class RetryingRepository extends MemoryRepository {
+        attempts = 0;
+        override async updateGame(_id: string, transition: GameTransition) {
+          const first = unwrapRoomWrite(await transition(structuredClone(this.state!))); this.attempts++;
+          expect(first.publicCards![0].isRevealed).toBe(true);
+          time = 31_000;
+          this.state = unwrapRoomWrite(await transition(structuredClone(this.state!))); this.attempts++;
+          return structuredClone(this.state);
+        }
+      }
+      const repository = new RetryingRepository();
+      const { api, sessions } = await fixture({ repository, now: () => time });
+      repository.state = engine.applyGameAction(createGameState(ROOM, P1, "Host", 1000), { type: "join", name: "Guest" }, P2, 1000);
+      repository.state.gameStage = "stage:in-game"; repository.state.gameSubStage = "sub:playing";
+      repository.state.players[0].isPlaying = true; repository.state.revealTimerSeconds = 30;
+      repository.state.revealChoice = { id: "a".repeat(24), playerId: P1, ...SEAT, expiresAt: 31_000, startedByTimeout: false };
+      repository.state.publicCards = [{ id: "b".repeat(24), number: 5, isRevealed: false }];
+      const response = await api.action(post({ action: "reveal-public", roomId: ROOM, cardId: "b".repeat(24), ...CONTROL, choiceId: "a".repeat(24) }, { cookie: await authenticated(sessions, P1) }));
+      expect(response.status).toBe(409); expect(repository.attempts).toBe(2);
+      expect(repository.state.publicCards[0].isRevealed).toBe(false);
+      expect(repository.state.revealChoice).toMatchObject({ playerId: P2, expiresAt: 61_000 });
+    });
+  });
   describe("dedicated reaction transport", () => {
-    const payload = { action: "react", roomId: ROOM, kind: "nice", ...CONTROL };
+    const payload = { action: "react", roomId: ROOM, kind: "nice", ...SEAT };
     it("requires the usual origin, session and rate gates before storage", async () => {
       const { api, repository, sessions, limiter } = await fixture();
       const update = vi.spyOn(repository, "updateGame");
@@ -244,7 +369,7 @@ describe("secure game API", () => {
     });
   });
   it("constructs the chat factory before WATCH and pins its first-attempt context across retries", async () => {
-    const factory = vi.spyOn(roomReconciliation, "createRoomReconciler");
+    const factory = vi.spyOn(roomCommand, "createRoomCommand");
     class RetryingChatRepository extends MemoryRepository {
       override async readGame(): Promise<ServerState | null> {
         throw new Error("Chat context must not use a pre-transaction read");
@@ -277,7 +402,7 @@ describe("secure game API", () => {
     const { api, repository, sessions } = await fixture();
     repository.state = createGameState(ROOM, P1, "Host", 1000);
     const headers = { cookie: await authenticated(sessions, P1) };
-    const response = await api.action(post({ action: "remove-seat", roomId: ROOM, ...CONTROL, targetPlayerId: P2, targetControlRevision: 0 }, headers));
+    const response = await api.action(post({ action: "remove-seat", roomId: ROOM, ...SEAT, targetPlayerId: P2, targetControlRevision: 0 }, headers));
     expect(response.status).toBe(409);
     expect(await response.json()).not.toHaveProperty("code");
   });
@@ -288,7 +413,7 @@ describe("secure game API", () => {
     repository.state.players[0].recovery = { ...recoveryOf(repository.state.players[0]), controlRevision: 6 };
     const host = { cookie: await authenticated(sessions, P1) }, guest = { cookie: await authenticated(sessions, P2) };
     const before = structuredClone(repository.state);
-    for (const expected of [CONTROL, { roundNumber: 2, controlRevision: 6 }]) {
+    for (const expected of [CONTROL, { roundNumber: 2, controlRevision: 6, timerRevision: 0 }]) {
       expect((await api.action(post({ action: "start", roomId: ROOM, ...expected }, host))).status).toBe(409);
     }
     expect((await api.action(post({ action: "start", roomId: ROOM, ...CONTROL }, guest))).status).toBe(403);
@@ -328,7 +453,7 @@ describe("secure game API", () => {
     repository.state.gameStage = "stage:game-over";
     repository.state.players.push({ id: P2, name: "Guest", seat: 2, hand: [], collection: [], lastSeenAt: 0 });
     const host = { cookie: await authenticated(sessions, P1) }, guest = { cookie: await authenticated(sessions, P2) };
-    const substitute = { action: "substitute-bot", roomId: ROOM, ...CONTROL, targetPlayerId: P2, targetControlRevision: 0 };
+    const substitute = { action: "substitute-bot", roomId: ROOM, ...SEAT, targetPlayerId: P2, targetControlRevision: 0 };
     expect((await api.action(post({ ...substitute, targetControlRevision: 1 }, host))).status).toBe(409);
     const response = await api.action(post(substitute, host));
     expect(response.status).toBe(200);
@@ -343,7 +468,7 @@ describe("secure game API", () => {
     repository.state = createGameState(ROOM, P1, "Host", 1000);
     const headers = { cookie: await authenticated(sessions, P2) };
     expect((await api.action(post({ action: "start", roomId: ROOM }, headers))).status).toBe(400);
-    const response = await api.action(post({ action: "start", roomId: ROOM, roundNumber: 1, controlRevision: 0 }, headers));
+    const response = await api.action(post({ action: "start", roomId: ROOM, ...CONTROL }, headers));
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: "You are no longer seated in this room.", code: "ROOM_SEAT_UNAVAILABLE" });
   });

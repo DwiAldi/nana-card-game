@@ -201,20 +201,20 @@ describe("join", () => {
 describe("ready", () => {
   it("lets only a guest update their own ready state in the lobby", () => {
     const state = lobbyState([P1, P2, P3]);
-    const next = applyGameAction(state, { type: "ready", isReady: true }, P2, NOW + 5);
+    const next = applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, P2, NOW + 5);
     expect(next.players[1]).toMatchObject({ isReady: true, lastSeenAt: NOW + 5 });
     expect(next.players[2].isReady).toBe(true);
     expect(state.players[1].isReady).toBe(true);
     expectInputUnchanged(state, () =>
-      applyGameAction(state, { type: "ready", isReady: true }, P1, NOW), ForbiddenError);
+      applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, P1, NOW), ForbiddenError);
     expectInputUnchanged(state, () =>
-      applyGameAction(state, { type: "ready", isReady: true }, STRANGER, NOW), ForbiddenError);
+      applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, STRANGER, NOW), ForbiddenError);
   });
 
   it("rejects ready after the match starts", () => {
     const state = inGameState();
     expectInputUnchanged(state, () =>
-      applyGameAction(state, { type: "ready", isReady: true }, P2, NOW), ConflictError);
+      applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, P2, NOW), ConflictError);
   });
 });
 
@@ -224,10 +224,10 @@ describe("start readiness gate", () => {
     state.players[1].lastSeenAt = NOW;
     state.players[1].isReady = false;
     expectInputUnchanged(state, () =>
-      applyGameAction(state, { type: "start" }, P1, NOW), /ready up/);
+      applyGameAction(state, { type: "start", timerRevision: 0 }, P1, NOW), /ready up/);
     state.players[1].isReady = true;
     expectInputUnchanged(state, () =>
-      applyGameAction(state, { type: "start" }, P1, NOW + 15000), /disconnected/);
+      applyGameAction(state, { type: "start", timerRevision: 0 }, P1, NOW + 15000), /disconnected/);
   });
 });
 
@@ -236,9 +236,9 @@ describe("start", () => {
     let state = lobbyState([P1]);
     state = applyGameAction(state, { type: "join", name: "Two" }, P2, NOW, sequentialDeps);
     state = applyGameAction(state, { type: "join", name: "Three" }, P3, NOW, sequentialDeps);
-    state = applyGameAction(state, { type: "ready", isReady: true }, P2, NOW, sequentialDeps);
-    state = applyGameAction(state, { type: "ready", isReady: true }, P3, NOW, sequentialDeps);
-    return applyGameAction(state, { type: "start" }, P1, NOW, sequentialDeps);
+    state = applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, P2, NOW, sequentialDeps);
+    state = applyGameAction(state, { type: "ready", timerRevision: 0, isReady: true }, P3, NOW, sequentialDeps);
+    return applyGameAction(state, { type: "start", timerRevision: 0 }, P1, NOW, sequentialDeps);
   })();
 
   it("deals opaque, hidden, value-sorted hands and public cards for three players", () => {
@@ -284,8 +284,8 @@ describe("start", () => {
     // Two players: numbers 1..10 only, 10 hand cards + 10 public cards.
     let twoState = lobbyState([P1]);
     twoState = applyGameAction(twoState, { type: "join", name: "Two" }, P2, NOW);
-    twoState = applyGameAction(twoState, { type: "ready", isReady: true }, P2, NOW);
-    const startedTwo = applyGameAction(twoState, { type: "start" }, P1, NOW);
+    twoState = applyGameAction(twoState, { type: "ready", timerRevision: 0, isReady: true }, P2, NOW);
+    const startedTwo = applyGameAction(twoState, { type: "start", timerRevision: 0 }, P1, NOW);
     expect(startedTwo.players.map((p) => p.hand.length)).toEqual([10, 10]);
     expect(startedTwo.publicCards).toHaveLength(10);
     const twoNumbers = [
@@ -298,9 +298,9 @@ describe("start", () => {
     let sixState = lobbyState([P1]);
     for (const id of [P2, P3, "4".repeat(16), "5".repeat(16), "6".repeat(16)]) {
       sixState = applyGameAction(sixState, { type: "join", name: `P${id[0]}` }, id, NOW);
-      sixState = applyGameAction(sixState, { type: "ready", isReady: true }, id, NOW);
+      sixState = applyGameAction(sixState, { type: "ready", timerRevision: 0, isReady: true }, id, NOW);
     }
-    const startedSix = applyGameAction(sixState, { type: "start" }, P1, NOW);
+    const startedSix = applyGameAction(sixState, { type: "start", timerRevision: 0 }, P1, NOW);
     expect(startedSix.players.map((p) => p.hand.length)).toEqual([5, 5, 5, 5, 5, 5]);
     expect(startedSix.publicCards).toHaveLength(6);
     const sixNumbers = [
@@ -314,25 +314,25 @@ describe("start", () => {
     const state = lobbyState([P1, P2]);
     expectInputUnchanged(
       state,
-      () => applyGameAction(state, { type: "start" }, P2, NOW),
+      () => applyGameAction(state, { type: "start", timerRevision: 0 }, P2, NOW),
       ForbiddenError,
     );
   });
 
   it("rejects a start with fewer than two players", () => {
     const state = lobbyState([P1]);
-    expect(() => applyGameAction(state, { type: "start" }, P1, NOW)).toThrow(ConflictError);
+    expect(() => applyGameAction(state, { type: "start", timerRevision: 0 }, P1, NOW)).toThrow(ConflictError);
   });
 
   it("rejects starting an already started game", () => {
     const state = inGameState();
-    expect(() => applyGameAction(state, { type: "start" }, P1, NOW)).toThrow(ConflictError);
+    expect(() => applyGameAction(state, { type: "start", timerRevision: 0 }, P1, NOW)).toThrow(ConflictError);
   });
 
   it("does not mutate the input state", () => {
     const state = lobbyState([P1, P2]);
     const before = snapshot(state);
-    applyGameAction(state, { type: "start" }, P1, NOW);
+    applyGameAction(state, { type: "start", timerRevision: 0 }, P1, NOW);
     expect(snapshot(state)).toBe(before);
   });
 });
@@ -341,7 +341,7 @@ describe("authorization", () => {
   it("rejects every mutation by a non-member without changing state", () => {
     const lobby = lobbyState([P1, P2]);
     for (const action of [
-      { type: "start" } as const,
+      { type: "start", timerRevision: 0 } as const,
       { type: "chat", message: "hello" } as const,
       { type: "reveal-public", cardId: "p1" } as const,
       { type: "reveal-player", targetPlayerId: P2, minMax: "min" } as const,
@@ -361,7 +361,7 @@ describe("authorization", () => {
       { type: "reveal-public", cardId: "p1" } as const,
       { type: "reveal-player", targetPlayerId: P2, minMax: "min" } as const,
       { type: "chat", message: "hello" } as const,
-      { type: "start" } as const,
+      { type: "start", timerRevision: 0 } as const,
     ]) {
       expectInputUnchanged(
         playing,

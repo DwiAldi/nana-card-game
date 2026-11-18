@@ -27,7 +27,7 @@ const productionConfig: ServerConfig = {
   appOrigin: "https://cards.example.com",
   sessionTtlSeconds: 3600,
 };
-const CONTROL = { roundNumber: 1, controlRevision: 0 };
+const CONTROL = { roundNumber: 1, controlRevision: 0, timerRevision: 0 };
 
 const developmentConfig: ServerConfig = {
   nodeEnv: "development",
@@ -79,6 +79,35 @@ const originRequest = (
 };
 
 describe("action parsing", () => {
+  describe("displayed timer protocol", () => {
+    const base = { roomId: "room1234", ...CONTROL, timerRevision: 0 };
+    it.each([0, 30, 60, 90])("accepts exact configuration %s", seconds => {
+      const request = { action: "set-reveal-timer", ...base, seconds };
+      expect(parseActionInput(request)).toEqual(request);
+    });
+    it.each([undefined, null, "30", 1, -1, 30.5, 120])("rejects invalid seconds %#", seconds => {
+      expect(() => parseActionInput({ action: "set-reveal-timer", ...base, seconds })).toThrow(BadRequestError);
+    });
+    it.each(["actorId", "expiresAt", "choiceId", "playerId", "controller", "extra"])("closes configuration field %s", field => {
+      expect(() => parseActionInput({ action: "set-reveal-timer", ...base, seconds: 30, [field]: "forged" })).toThrow(BadRequestError);
+    });
+    it.each(["start", "ready", "rematch-ready", "rematch-start", "reveal-public", "reveal-player"])("requires displayed timer revision on %s", action => {
+      const request = { action, ...base, ...(action.endsWith("ready") ? { isReady: true } : {}),
+        ...(action === "reveal-public" ? { cardId: "a".repeat(24) } : {}),
+        ...(action === "reveal-player" ? { targetPlayerId: "a".repeat(32), minMax: "min" } : {}) };
+      expect(parseActionInput(request)).toEqual(request);
+      for (const timerRevision of [undefined, null, "0", -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(() => parseActionInput({ ...request, timerRevision })).toThrow(BadRequestError);
+      }
+    });
+    it("accepts optional opaque choice only on reveals", () => {
+      const request = { action: "reveal-public", ...base, cardId: "a".repeat(24), choiceId: "b".repeat(24) };
+      expect(parseActionInput(request)).toEqual(request);
+      for (const choiceId of [null, "", "b".repeat(23), "B".repeat(24), 123]) {
+        expect(() => parseActionInput({ ...request, choiceId })).toThrow(BadRequestError);
+      }
+    });
+  });
   it("requires displayed controller and round tokens for every control action", () => {
     for (const action of ["start", "ready", "rematch-ready", "rematch-start", "reveal-public", "reveal-player", "substitute-bot", "request-control", "remove-seat"]) {
       const base = { action, roomId: "room1234", ...(action.endsWith("ready") ? { isReady: true } : {}),
@@ -87,7 +116,8 @@ describe("action parsing", () => {
         ...(action === "reveal-player" ? { minMax: "min" } : {}),
         ...(["substitute-bot", "remove-seat"].includes(action) ? { targetControlRevision: 4 } : {}) };
       expect(() => parseActionInput(base)).toThrow(/refresh/i);
-      const valid = { ...base, roundNumber: 2, controlRevision: 3 };
+      const valid = { ...base, roundNumber: 2, controlRevision: 3,
+        ...(["start", "ready", "rematch-ready", "rematch-start", "reveal-public", "reveal-player"].includes(action) ? { timerRevision: 0 } : {}) };
       expect(parseActionInput(valid)).toEqual(valid);
       for (const key of ["roundNumber", "controlRevision"]) {
         for (const value of [undefined, null, "2", -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {

@@ -107,7 +107,7 @@ describe("ephemeral seat reactions", () => {
   });
   test.each(["poll", "action"] as const)("authenticated %s pipeline cleans expired slots only after membership", kind => {
     const state = room(); state.players[0].reaction = slot(NOW);
-    const options = kind === "poll" ? { kind } : { kind, action: { type: "ready" as const, isReady: true }, context: { kind: "human" as const, ...tokens(state) } };
+    const options = kind === "poll" ? { kind } : { kind, action: { type: "ready" as const, timerRevision: 0, isReady: true }, context: { kind: "human" as const, ...tokens(state) } };
     denied(state, () => reconcileRoom(state, "foreign", NOW, options));
     expect(reconcileRoom(state, GUEST, NOW, options).players[0]).not.toHaveProperty("reaction");
   });
@@ -147,13 +147,13 @@ describe("reaction storage and public boundary", () => {
 
 describe("reaction lifecycle", () => {
   test("fresh initial deal and rematch clear slots", () => {
-    let state = send(room()); state = action(state, { type: "ready", isReady: true }, GUEST);
-    state = action(state, { type: "start" }); expect(state.players.every(p => !p.reaction)).toBe(true);
+    let state = send(room()); state = action(state, { type: "ready", timerRevision: 0, isReady: true }, GUEST);
+    state = action(state, { type: "start", timerRevision: 0 }); expect(state.players.every(p => !p.reaction)).toBe(true);
     state = send(state); state.gameStage = "stage:game-over";
     state.roundResult = { roundNumber: 1, winnerId: HOST, reason: "sevens" };
-    state = action(state, { type: "rematch-ready", roundNumber: 1, isReady: true });
-    state = action(state, { type: "rematch-ready", roundNumber: 1, isReady: true }, GUEST);
-    state = action(state, { type: "rematch-start", roundNumber: 1 }); expect(state.players.every(p => !p.reaction)).toBe(true);
+    state = action(state, { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady: true });
+    state = action(state, { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady: true }, GUEST);
+    state = action(state, { type: "rematch-start", timerRevision: 0, roundNumber: 1 }); expect(state.players.every(p => !p.reaction)).toBe(true);
   });
   test.each(["substitute-bot", "remove-seat"] as const)("%s clears target without clearing host slot", type => {
     const state = room(); state.players.forEach(p => { p.reaction = slot(); });

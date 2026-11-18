@@ -26,7 +26,7 @@ const reaction = (s: ServerState, owner = G, now = NOW, id = ID): GameTransition
   const expected = context(s, owner);
   return current => applyReaction(current, "nice", owner, expected, now, () => id);
 };
-const action = (s: ServerState, owner: string, intent: GameAction, now = NOW) => createRoomReconciler(owner, now, { kind: "action", action: intent, context: { kind: "human", ...context(s, owner) } });
+const action = (s: ServerState, owner: string, intent: GameAction, now = NOW) => createRoomReconciler(owner, now, { kind: "action", action: intent, context: { kind: "human", ...context(s, owner) }, timerRevision: s.timerRevision ?? 0 });
 const manage = (s: ServerState, type: "substitute-bot" | "remove-seat"): GameAction => ({ type, targetPlayerId: G, targetControlRevision: context(s, G).controlRevision });
 async function seed(stage: ServerState["gameStage"] = "stage:in-game") {
   let s = await repo.createGame({ hostPlayerId: H, hostName: "Host" });
@@ -134,7 +134,7 @@ afterAll(async () => {
     s.players[0].collection = [card(30, 7, true), card(31, 7, true), card(32, 7, true)];
     s.players[0].isWinner = true; s.players[0].wins = 1;
     s.roundResult = { roundNumber: 1, winnerId: H, reason: "sevens" }; await store(s);
-    const send = reaction(s), rematch = action(s, H, { type: "rematch-start", roundNumber: 1 });
+    const send = reaction(s), rematch = action(s, H, { type: "rematch-start", timerRevision: 0, roundNumber: 1 });
     const results = await contend(s, sendFirst ? [send, rematch] : [rematch, send]);
     expect(results[0].error).toBeUndefined();
     if (sendFirst) expect(results[1].error).toBeUndefined(); else expect(results[1].error).toBeInstanceOf(Error);

@@ -4,6 +4,10 @@ import type { ControlPrecondition } from "./room-recovery";
 import type { ReactionKind } from "./reactions";
 import type { ApiErrorCode } from "./server/errors";
 import { recordResponseTiming } from "./client-server-clock";
+import type { RevealTimerSeconds, TimerConfigPrecondition } from "./reveal-timer";
+
+type TimerConsent = ControlPrecondition & TimerConfigPrecondition;
+type RevealPrecondition = TimerConsent & { choiceId?: string };
 
 export class GameApiError extends Error {
   constructor(
@@ -58,16 +62,17 @@ async function action(payload: object): Promise<PublicGameState> {
 
 export const gameApi = {
   react: (roomId: string, kind: ReactionKind, expected: ControlPrecondition) => action({ action: "react", roomId, kind, ...control(expected) }),
-  rematchReady: (roomId: string, isReady: boolean, expected: ControlPrecondition) => action({ action: "rematch-ready", roomId, isReady, ...control(expected) }),
-  startRematch: (roomId: string, expected: ControlPrecondition) => action({ action: "rematch-start", roomId, ...control(expected) }),
+  setRevealTimer: (roomId: string, seconds: RevealTimerSeconds, expected: TimerConsent) => action({ action: "set-reveal-timer", roomId, seconds, ...consent(expected) }),
+  rematchReady: (roomId: string, isReady: boolean, expected: TimerConsent) => action({ action: "rematch-ready", roomId, isReady, ...consent(expected) }),
+  startRematch: (roomId: string, expected: TimerConsent) => action({ action: "rematch-start", roomId, ...consent(expected) }),
   host: (name: string) => action({ action: "host", name }),
   join: (roomId: string, name: string) => action({ action: "join", roomId, name }),
-  start: (roomId: string, expected: ControlPrecondition) => action({ action: "start", roomId, ...control(expected) }),
-  ready: (roomId: string, isReady: boolean, expected: ControlPrecondition) => action({ action: "ready", roomId, isReady, ...control(expected) }),
-  revealPublic: (roomId: string, cardId: string, expected: ControlPrecondition) =>
-    action({ action: "reveal-public", roomId, cardId, ...control(expected) }),
-  revealPlayer: (roomId: string, targetPlayerId: string, minMax: MinMax, expected: ControlPrecondition) =>
-    action({ action: "reveal-player", roomId, targetPlayerId, minMax, ...control(expected) }),
+  start: (roomId: string, expected: TimerConsent) => action({ action: "start", roomId, ...consent(expected) }),
+  ready: (roomId: string, isReady: boolean, expected: TimerConsent) => action({ action: "ready", roomId, isReady, ...consent(expected) }),
+  revealPublic: (roomId: string, cardId: string, expected: RevealPrecondition) =>
+    action({ action: "reveal-public", roomId, cardId, ...reveal(expected) }),
+  revealPlayer: (roomId: string, targetPlayerId: string, minMax: MinMax, expected: RevealPrecondition) =>
+    action({ action: "reveal-player", roomId, targetPlayerId, minMax, ...reveal(expected) }),
   substituteBot: (roomId: string, targetPlayerId: string, targetControlRevision: number, expected: ControlPrecondition) =>
     action({ action: "substitute-bot", roomId, targetPlayerId, targetControlRevision, ...control(expected) }),
   removeSeat: (roomId: string, targetPlayerId: string, targetControlRevision: number, expected: ControlPrecondition) =>
@@ -86,4 +91,11 @@ export const gameApi = {
 // Explicit fields prevent caller objects from smuggling authority into JSON.
 function control(expected: ControlPrecondition): ControlPrecondition {
   return { roundNumber: expected.roundNumber, controlRevision: expected.controlRevision };
+}
+
+function consent(expected: TimerConsent): TimerConsent {
+  return { ...control(expected), timerRevision: expected.timerRevision };
+}
+function reveal(expected: RevealPrecondition): RevealPrecondition {
+  return { ...consent(expected), ...(expected.choiceId !== undefined ? { choiceId: expected.choiceId } : {}) };
 }

@@ -124,7 +124,7 @@ export interface GameRepository {
    * Atomically reconciles authenticated presence, recovery and due bot play.
    * Coordination-only changes preserve expiry; no-ops do not write.
    */
-  pollGame(roomId: string, playerId: string, now?: number): Promise<ServerState | null>;
+  pollGame(roomId: string, playerId: string, now?: number | (() => number)): Promise<ServerState | null>;
 }
 
 export interface GameRepositoryOptions {
@@ -627,7 +627,7 @@ export class RedisGameRepository implements GameRepository {
   async pollGame(
     roomId: string,
     playerId: string,
-    now?: number,
+    now?: number | (() => number),
   ): Promise<ServerState | null> {
     // No stage-specific fast path: even a fresh heartbeat may coincide with
     // another seat's election/handback deadline. Reuse this closure on retry.

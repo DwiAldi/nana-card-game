@@ -63,7 +63,7 @@ test("timed retry cannot reinterpret the same seat's next choice, while Off need
   const changed = room(); changed.revealChoice!.id = "f".repeat(24);
   await expect(Promise.resolve().then(() => command.transition(changed))).rejects.toThrow(/choice/i);
   const off = room(); off.revealTimerSeconds = 0; delete off.revealChoice;
-  expect(unwrap(await createRoomCommand(host, 2000, { ...reveal, choiceId: undefined, timerRevision: undefined }).transition(off)).publicCards![0].isRevealed).toBe(true);
+  expect(unwrap(await createRoomCommand(host, 2000, { ...reveal, choiceId: undefined }).transition(off)).publicCards![0].isRevealed).toBe(true);
 });
 
 test("foreign and excluded owners cannot commit a due timeout", async () => {
@@ -98,8 +98,8 @@ test.each(["chat", "action"] as const)("valid %s appends after one timeout witho
 });
 
 const deferredIntents: GameAction[] = [
-  { type: "ready", isReady: true }, { type: "start" },
-  { type: "rematch-ready", roundNumber: 1, isReady: true }, { type: "rematch-start", roundNumber: 1 },
+  { type: "ready", timerRevision: 0, isReady: true }, { type: "start", timerRevision: 0 },
+  { type: "rematch-ready", timerRevision: 0, roundNumber: 1, isReady: true }, { type: "rematch-start", timerRevision: 0, roundNumber: 1 },
   { type: "request-control" }, { type: "substitute-bot", targetPlayerId: guest, targetControlRevision: 0 },
   { type: "remove-seat", targetPlayerId: guest, targetControlRevision: 0 }, { type: "join", name: "Host" },
 ];

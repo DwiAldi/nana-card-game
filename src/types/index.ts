@@ -116,6 +116,7 @@ export interface PublicGameState {
 }
 
 export type MultiplayerAction =
+  | "set-reveal-timer"
   | "substitute-bot"
   | "request-control"
   | "remove-seat"
