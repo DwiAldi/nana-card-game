@@ -8,9 +8,10 @@ import { createRoomCommand } from "./room-command";
 import { nextControlRevision } from "./recovery-state";
 import { CARD_ID_PATTERN, PLAYER_ID_PATTERN, ROOM_ID_PATTERN } from "./validation";
 import { winningReason, type RoundResult } from "@/lib/round-result";
-import { reconnectGraceEndsAt, recoveryOf, type SeatRecovery } from "@/lib/room-recovery";
+import { reconnectGraceEndsAt, type SeatRecovery } from "@/lib/room-recovery";
 import { isReactionKind, REACTION_DURATION_MS, type SeatReaction } from "@/lib/reactions";
 import { normalizeRevealTimerState } from "@/lib/reveal-timer";
+import { activityFingerprint, canonicalJson } from "./room-activity";
 
 /**
  * Atomic game store.
@@ -140,45 +141,6 @@ export interface GameRepositoryOptions {
   readonly maxRoomIdAttempts?: number;
   /** Attempts allowed to settle a conflicting transaction. */
   readonly maxUpdateAttempts?: number;
-}
-
-/**
- * Serializes a value with sorted object keys.
- *
- * Two states are equal when their canonical forms match, which makes the
- * "nothing changed" check independent of key order.
- */
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value ?? null);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalJson).join(",")}]`;
-  }
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, item]) => item !== undefined)
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
-  return `{${entries
-    .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)
-    .join(",")}}`;
-}
-
-/** Presence, scheduling, choice bookkeeping and reactions do not renew expiry. */
-function activityFingerprint(state: ServerState): string {
-  const activity = structuredClone(state);
-  delete activity.revision;
-  delete activity.recoveryInitializedAt;
-  delete activity.botDueAt;
-  delete activity.revealChoice;
-  for (const player of activity.players) {
-    delete player.lastSeenAt;
-    delete player.reaction;
-    // Missing legacy recovery already means this same human/default control.
-    // Materializing it on first observation is not new activity. No recovery
-    // field is discarded: every actual control/return/exclusion change counts.
-    player.recovery = recoveryOf(player);
-  }
-  return canonicalJson(activity);
 }
 
 function parseState(raw: string): { state: ServerState; hadHistory: boolean } {

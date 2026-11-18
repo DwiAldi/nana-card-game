@@ -11,6 +11,7 @@ import { hasConnectedOwner, recordOwnerHeartbeat, reconcileRecovery } from "./re
 import { toPublicState } from "./public-state";
 import { chooseBotReveal, type BotRevealIntent } from "./multiplayer-bot";
 import { clearExpiredReactions } from "./reactions";
+import { activityFingerprint } from "./room-activity";
 
 export const BOT_REVEAL_DELAY_MS = 1000;
 
@@ -123,14 +124,18 @@ export function createRoomTransition(
     }
 
     const timeout = expireRevealChoice(next, now, makeId);
+    // Suppress only timeout/coordination activity, not substantive recovery
+    // already reconciled in this attempt. Use the repository's exact policy.
+    const timeoutWrite: GameTransitionResult = timeout.expired && activityFingerprint(state) === activityFingerprint(next)
+      ? { state: timeout.state, preserveIdleExpiry: true } : timeout.state;
     if (timeout.expired) {
       next = timeout.state;
-      if (options.kind === "poll") return { state: next, preserveIdleExpiry: true };
+      if (options.kind === "poll") return timeoutWrite;
       // Chat can still apply independently of the expired turn. Every skipped
       // control intent must report a conflict, never a false success.
       if (options.action.type !== "chat") {
         rejectAfterCommit(new ConflictError("The turn expired. Refresh the room before retrying this action."));
-        return { state: next, preserveIdleExpiry: true };
+        return timeoutWrite;
       }
     }
 
@@ -151,9 +156,10 @@ export function createRoomTransition(
         acted = applyGameAction(next, action, ownerId, now, { ...(options.engineDeps ?? defaultGameEngineDeps), generateChoiceId: makeId }, context);
       } catch (error) {
         if (!timeout.expired || !(error instanceof ApiError) || error.status >= 500) throw error;
-        // A stale chat context cannot roll back due progress or renew idle TTL.
+        // A stale chat context cannot roll back due progress. Only prior
+        // substantive recovery, not the rejected chat, can renew idle TTL.
         rejectAfterCommit(new ConflictError("The action context changed. Refresh the room."));
-        return { state: next, preserveIdleExpiry: true };
+        return timeoutWrite;
       }
       next = syncRevealChoice(acted, reconcileRecovery(acted, now), now, makeId);
       return activeKey(next) !== beforeAction || next.gameStage !== "stage:in-game" || next.gameSubStage !== "sub:playing"

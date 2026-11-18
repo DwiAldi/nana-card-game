@@ -305,6 +305,35 @@ afterAll(async () => {
     expect(await admin.pTTL(key(lobby))).toBeGreaterThan(3_500_000);
   });
 
+  it.each(["host-transfer", "active-handback", "heartbeat", "legacy-defaults"] as const)("near-idle %s plus timeout preserves only coordination-only expiry", async recovery => {
+    const s = await seed(), now = T0 + 70_000;
+    let owner = H;
+    if (recovery === "host-transfer") owner = G;
+    if (recovery === "active-handback") {
+      s.players[0].isHost = false;
+      s.players[1].isHost = true; s.players[1].lastSeenAt = now;
+      s.players[0].recovery = { controller: "bot", controlRevision: 2, returnRequested: true, excluded: false };
+      s.revealChoice!.controlRevision = 2;
+    }
+    if (recovery === "legacy-defaults") {
+      delete s.recoveryInitializedAt;
+      s.players.forEach(player => { delete player.recovery; });
+    }
+    await store(s); await admin.pExpire(key(s), 2000);
+    const before = await admin.pTTL(key(s));
+    expect(before).toBeGreaterThan(0); expect(before).toBeLessThanOrEqual(2000);
+    const next = (await repo.pollGame(s.gameId, owner, () => now))!;
+    const after = await admin.pTTL(key(s));
+    if (recovery === "host-transfer" || recovery === "active-handback") expect(after).toBeGreaterThan(3_500_000);
+    else { expect(after).toBeGreaterThan(0); expect(after).toBeLessThanOrEqual(before); }
+    if (recovery === "host-transfer") expect(next.players.find(player => player.isHost)?.id).toBe(G);
+    if (recovery === "active-handback") expect(next.players[0].recovery).toEqual({ controller: "human", controlRevision: s.revision! + 1, returnRequested: false, excluded: false });
+    expect(next.revealChoice).toMatchObject({ playerId: G, expiresAt: now + 30_000, startedByTimeout: true });
+    expect(next.players.map(player => player.isPlaying)).toEqual([false, true, false]);
+    expect(next.publicCards).toEqual(s.publicCards); expect(next.messages).toEqual(s.messages);
+    expect(next.revision).toBe(s.revision! + 1);
+  });
+
   async function http(s: ServerState, now: () => number) {
     const origin = "https://cards.example.com";
     const serverConfig = { nodeEnv: "development" as const, appOrigin: origin, sessionTtlSeconds: 3600 };

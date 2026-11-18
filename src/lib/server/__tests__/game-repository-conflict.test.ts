@@ -268,3 +268,43 @@ test.each(["chat", "action"] as const)("accepted due %s writes timeout plus mess
   expect(io.transaction.set.mock.calls[0][2]).toEqual({ expiration: { type: "EX", value: 3600 } });
   expect(JSON.parse(io.transaction.set.mock.calls[0][1])).toEqual(next);
 });
+
+test.each(["host-transfer", "handback"] as const)("%s plus timeout retains recovery activity TTL for polls and deferred intents", async recovery => {
+  for (const intent of ["poll", "reveal", "stale-chat", "chat"] as const) {
+    io.transaction.set.mockClear();
+    const state = timedRoom(), now = 71000;
+    if (recovery === "handback") {
+      state.players[0].lastSeenAt = now; // Isolate handback from host election.
+      state.players[1].recovery = { controller: "bot", controlRevision: 0, returnRequested: true, excluded: false };
+    }
+    io.client.get.mockResolvedValue(JSON.stringify(state));
+    const options = intent === "poll" ? { kind: "poll" as const } : intent === "reveal" ? timedReveal : {
+      kind: "action" as const, action: { type: "chat" as const, message: "hello" },
+      context: { ...timedReveal.context, controlRevision: intent === "stale-chat" ? 99 : recovery === "handback" ? 1 : 0 },
+    };
+    const command = createRoomCommand(guest, () => now, options);
+    const next = await new RedisGameRepository().updateGame("room1234", command.transition);
+    expect(io.transaction.set.mock.calls[0][2], `${recovery}/${intent}`).toEqual({ expiration: { type: "EX", value: 3600 } });
+    if (recovery === "host-transfer") expect(next.players.find(p => p.isHost)?.id).toBe(guest);
+    else expect(next.players[1].recovery).toEqual({ controller: "human", controlRevision: 1, returnRequested: false, excluded: false });
+    expect(next.revealChoice).toMatchObject({ playerId: guest, expiresAt: now + 30000, startedByTimeout: true });
+    expect(next.players.map(p => p.isPlaying)).toEqual([false, true]);
+    expect(next.publicCards![0].isRevealed).toBe(false);
+    expect(next.messages).toHaveLength(intent === "chat" ? 1 : 0);
+    expect(command.rejection()?.status).toBe(intent === "reveal" || intent === "stale-chat" ? 409 : undefined);
+  }
+});
+
+test.each(["heartbeat", "legacy-defaults"] as const)("timeout plus %s alone still preserves idle expiry", async bookkeeping => {
+  const state = timedRoom();
+  if (bookkeeping === "legacy-defaults") {
+    delete state.recoveryInitializedAt;
+    state.players.forEach(player => { delete player.recovery; });
+  }
+  io.client.get.mockResolvedValue(JSON.stringify(state));
+  const next = await new RedisGameRepository().pollGame("room1234", host, 71000);
+  expect(next!.players[0].lastSeenAt).toBe(71000);
+  expect(next!.revealChoice).toMatchObject({ playerId: guest, expiresAt: 101000 });
+  if (bookkeeping === "legacy-defaults") expect(next!.players[0].recovery).toEqual({ controller: "human", controlRevision: 0, returnRequested: false, excluded: false });
+  expect(io.transaction.set.mock.calls[0][2]).toEqual({ expiration: "KEEPTTL" });
+});
