@@ -1,0 +1,7 @@
+{"type":"server-started","port":63035,"host":"127.0.0.1","url_host":"localhost","url":"http://localhost:63035","screen_dir":"/home/aldi/Code/Playground/nana-card-game/.superpowers/brainstorm/141712-1794540461/content","state_dir":"/home/aldi/Code/Playground/nana-card-game/.superpowers/brainstorm/141712-1794540461/state"}
+{"type":"screen-added","file":"/home/aldi/Code/Playground/nana-card-game/.superpowers/brainstorm/141712-1794540461/content/table-layout.html"}
+{"type":"screen-added","file":"/home/aldi/Code/Playground/nana-card-game/.superpowers/brainstorm/141712-1794540461/content/table-layout-v2.html"}
+{"type":"screen-added","file":"/home/aldi/Code/Playground/nana-card-game/.superpowers/brainstorm/141712-1794540461/content/waiting-audit.html"}
+{"type":"screen-added","file":"/home/aldi/Code/Playground/nana-card-game/.superpowers/brainstorm/141712-1794540461/content/visual-language.html"}
+{"type":"screen-added","file":"/home/aldi/Code/Playground/nana-card-game/.superpowers/brainstorm/141712-1794540461/content/waiting-architecture.html"}
+{"type":"server-stopped","reason":"idle timeout"}

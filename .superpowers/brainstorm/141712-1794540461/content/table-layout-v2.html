@@ -1,0 +1,50 @@
+<style>
+  .audit-grid{display:grid;grid-template-columns:1fr 1.15fr;gap:22px;margin-top:24px}
+  .panel{border:1px solid #d8d8d8;border-radius:16px;padding:18px;background:#fff;color:#17171b}
+  .panel h3{margin:0 0 8px;color:#17171b;font-size:20px}.panel>.subtitle{color:#54545c;font-size:15px;line-height:1.5}
+  .kicker{font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#9d9da8}
+  .current{background:#3f3f47;color:white;min-height:430px;position:relative;overflow:hidden}
+  .current .seat{position:absolute;font-size:13px;line-height:1.4;color:#fff}.current .seat.top{top:30px;left:42%}.current .seat.left{left:16px;top:45%}.current .seat.right{right:16px;top:45%}.current .seat.me{bottom:22px;left:42%}
+  .current .center-area{position:absolute;left:34%;top:39%;width:32%;height:23%;border-radius:10px;background:#2b6a4d;display:grid;place-items:center;text-align:center;color:#fff;font-size:13px;line-height:1.45}
+  .proposed{background:#102f27;color:#fff;min-height:430px;position:relative;overflow:hidden;border-color:#102f27}
+  .felt{position:absolute;inset:68px 90px 76px;border:1px solid rgba(237,202,116,.6);border-radius:46%;background:radial-gradient(circle,#24674f 0,#174a3b 72%);box-shadow:inset 0 0 50px rgba(0,0,0,.3)}
+  .topbar{position:absolute;left:18px;right:18px;top:14px;display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#fff}.room{color:#f6d675;font-weight:700}.turn{background:#edca74;color:#173c30;border-radius:999px;padding:7px 12px;font-weight:800}
+  .player{position:absolute;text-align:center;font-size:12px;color:#fff}.player b{display:block;color:#fff;font-size:13px}.player small{color:#c7ded5;font-size:11px}.player.p1{top:82px;left:43%}.player.p2{left:25px;top:45%}.player.p3{right:25px;top:45%}.player.you{bottom:24px;left:38%;right:38%}
+  .avatar{width:28px;height:28px;margin:0 auto 4px;border-radius:50%;background:#db8d63;border:2px solid #ffe7c8}.player.active .avatar{box-shadow:0 0 0 3px #edca74}
+  .goal{position:absolute;left:31%;right:31%;top:41%;text-align:center;color:#fff}.goal strong{display:block;color:#ffdf7c;font-size:15px}.goal span{font-size:12px;color:#eef7f3}.table-cards{display:flex;justify-content:center;gap:5px;margin-top:9px}.table-cards i{display:block;width:27px;height:39px;border-radius:3px;background:#fff2c7;border:1px solid rgba(0,0,0,.25)}
+  .actionbar{position:absolute;left:18%;right:18%;bottom:68px;display:flex;justify-content:center;gap:8px}.actionbar span{border:1px solid rgba(255,255,255,.45);border-radius:999px;padding:7px 11px;font-size:11px;color:#fff;background:#133e32}.actionbar .primary{background:#edca74;color:#173c30;border-color:#edca74;font-weight:800}
+  .notes{margin-top:18px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.note{padding:14px;border-radius:12px;background:#f5f5f3;color:#17171b;border:1px solid #deded9}.note b{display:block;margin-bottom:5px;color:#17171b;font-size:15px}.note span{font-size:13px;line-height:1.45;color:#4f4f55}
+  @media(max-width:760px){.audit-grid{grid-template-columns:1fr}.notes{grid-template-columns:1fr}}
+</style>
+<div class="kicker">NANA experience audit · tabletop clarity</div>
+<h2>From a screen of cards to a readable game table</h2>
+<p class="subtitle">The redesign keeps the felt-table character, but gives every moment a clear hierarchy: whose turn, what the player can do, why it matters, and what happened.</p>
+<div class="audit-grid">
+  <div class="panel">
+    <h3>Current interaction model</h3>
+    <p class="subtitle">Repeated seat panels and vertical Lowest/Highest controls compete with the board.</p>
+    <div class="current">
+      <div class="seat top">Opponent · 5 cards</div><div class="seat left">Opponent<br>Lowest · Highest</div><div class="seat right">Opponent<br>Lowest · Highest</div><div class="seat me">You · 5 cards</div>
+      <div class="center-area">Public area<br>Cards without tactical context</div>
+    </div>
+  </div>
+  <div class="panel">
+    <h3>Recommended desktop hierarchy</h3>
+    <p class="subtitle">One central table, compact seats, contextual actions, and persistent turn and goal feedback.</p>
+    <div class="proposed">
+      <div class="topbar"><span class="room">ROOM N7K2 · 4 players</span><span class="turn">Your turn · reveal 1 of 3</span><span>Sound · Rules · Exit</span></div>
+      <div class="felt"></div>
+      <div class="player p1"><div class="avatar"></div><b>Maya</b><small>2 sets · 4 cards</small></div>
+      <div class="player p2 active"><div class="avatar"></div><b>Leo</b><small>1 set · 5 cards</small></div>
+      <div class="player p3"><div class="avatar"></div><b>Ari</b><small>0 sets · 5 cards</small></div>
+      <div class="player you active"><div class="avatar"></div><b>You</b><small>1 set · 5 cards</small></div>
+      <div class="goal"><strong>Build a set of three</strong><span>Two 7s are already revealed</span><div class="table-cards"><i></i><i></i><i></i></div></div>
+      <div class="actionbar"><span>Leo's lowest</span><span class="primary">Reveal public card</span><span>Ari's highest</span></div>
+    </div>
+  </div>
+</div>
+<div class="notes">
+  <div class="note"><b>State before decoration</b><span>Turn, phase, progress, and legal actions remain visible without relying on temporary toasts.</span></div>
+  <div class="note"><b>Contextual controls</b><span>Replace twelve repeated vertical buttons with actions that appear for the selected seat or card.</span></div>
+  <div class="note"><b>Social without clutter</b><span>Reactions and chat live in a compact rail; the table remains the visual focus.</span></div>
+</div>
